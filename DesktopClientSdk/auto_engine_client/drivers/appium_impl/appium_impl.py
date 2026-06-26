@@ -626,27 +626,84 @@ class EngineAppiumClient(object):
         self.goto(url)
         return True
 
+    @staticmethod
+    def _is_session_dead_error(err: Exception) -> bool:
+        """判断异常是否为“会话已终止/不存在”类错误。
+
+        Appium Server 在会话因 newCommandTimeout 超时、被 quit、或 server/设备重启
+        后回收时，下发任何命令都会返回 NoSuchDriverError / InvalidSessionIdException。
+        此时 Python 端的 self.driver 对象仍非空，需要重建会话。
+        """
+        msg = str(err).lower()
+        markers = (
+            "nosuchdrivererror",
+            "a session is either terminated or not started",
+            "invalid session id",
+            "invalidsessionidexception",
+            "session id is null",
+        )
+        return any(m in msg for m in markers)
+
+    def _reconnect(self) -> bool:
+        """会话失效后，用上次的 caps/remote_url 重建 Appium 会话。
+
+        依赖 init_appium 中保存的 self._last_remote_url / self._last_caps。
+        重连前先丢弃旧的死会话对象，避免对其再次调用导致二次抛错。
+        """
+        if not self._last_remote_url:
+            logger.error("[Appium] 无法重连：缺少上次的 remote_url（init_appium 未成功执行过）")
+            return False
+
+        logger.warning("[Appium] 会话失效，尝试用上次配置重建会话: %s", self._last_remote_url)
+        old = self.driver
+        self.driver = None
+        if old is not None:
+            try:
+                old.quit()
+            except Exception:
+                # 旧会话已死，quit 抛错属预期，忽略
+                pass
+        try:
+            ok = self.init_appium(self._last_remote_url, self._last_caps)
+            if ok:
+                logger.info("[Appium] 会话重建成功")
+            return ok
+        except Exception as e:
+            logger.error("[Appium] 会话重建失败: %s", e)
+            return False
+
     def start_app(self, package_name: str, app_args: str = "") -> bool:
         """
         启动/激活指定 Android App。
         - app_args 可传 activity（例如 com.xxx.MainActivity）
+
+        遇到会话失效（NoSuchDriverError/InvalidSessionId）时，自动重建会话并重试一次。
         """
         with self._lock:
             if not self.driver:
                 raise RuntimeError("Appium driver 尚未初始化")
-            try:
-                activity = (app_args or "").strip()
-                if activity:
-                    try:
-                        self.driver.start_activity(package_name, activity)  # type: ignore[attr-defined]
-                        return True
-                    except Exception:
-                        pass
-                self.driver.activate_app(package_name)  # type: ignore[attr-defined]
-                return True
-            except Exception as e:
-                logger.error("[Appium] start_app 失败: %s", e)
-                return False
+            for attempt in range(2):
+                try:
+                    activity = (app_args or "").strip()
+                    if activity:
+                        try:
+                            self.driver.start_activity(package_name, activity)  # type: ignore[attr-defined]
+                            return True
+                        except Exception as inner:
+                            # 会话失效需走外层重连分支；其余错误（如 activity 不匹配）
+                            # 回退到 activate_app
+                            if self._is_session_dead_error(inner):
+                                raise
+                    self.driver.activate_app(package_name)  # type: ignore[attr-defined]
+                    return True
+                except Exception as e:
+                    if attempt == 0 and self._is_session_dead_error(e):
+                        logger.warning("[Appium] start_app 检测到会话失效，尝试重连后重试: %s", e)
+                        if self._reconnect():
+                            continue
+                    logger.error("[Appium] start_app 失败: %s", e)
+                    return False
+        return False
 
     def back(self) -> bool:
         with self._lock:
