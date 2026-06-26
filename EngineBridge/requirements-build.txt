@@ -1,0 +1,5 @@
+# Cython 编译所需的依赖包
+Cython>=0.29.0
+setuptools>=40.0.0
+wheel>=0.30.0
+

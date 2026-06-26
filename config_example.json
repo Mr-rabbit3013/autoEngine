@@ -1,0 +1,10 @@
+{
+  "robot_target_id": "device_001",
+  "server_uri": "ws://0.0.0.0:8765",
+  "user_client_id": "user_baec8512_user",
+  "auto_mm_target_id": "AutoMM_0a3100a700ea63a138a4",
+  "config_id": "97ab99413570e0887b8474f3aeb6c587",
+  "rpc_share_key": "",
+  "enable_pc_worker": true,
+  "pc_robot_target_id": ""
+}

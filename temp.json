@@ -1,0 +1,313 @@
+[
+  {
+    "@tag": "div",
+    "@bounds": "[153,1702][1753,1852]",
+    "children": [
+      {
+        "@tag": "p",
+        "@bounds": "[169,1702][1737,1732]",
+        "children": [
+          {
+            "@tag": "strong",
+            "@bounds": "[169,1707][269,1726]",
+            "@text": "Taobao | 淘宝"
+          }
+        ]
+      },
+      {
+        "@tag": "p",
+        "@bounds": "[169,1732][1737,1756]",
+        "@text": "是集团旗下的国际化网络购物平台，为消费者提供互动化、个性化的购物体验。消费者能够从品牌旗舰店、间实物展示、评论区真实的买家秀获取相关度高的信息，也能通过学习，畅享美好。",
+        "children": [
+          {
+            "@tag": "a",
+            "@link": "https://www.alibaba.com/",
+            "@bounds": "[217,1737][265,1751]",
+            "@text": "阿里巴巴"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/taobaowangdian_457/",
+            "@bounds": "[445,1737][481,1751]",
+            "@text": "淘宝网"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://www.tmall.com/",
+            "@bounds": "[781,1737][805,1751]",
+            "@text": "天猫"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝直播知识",
+            "@link": "https://bk.taobao.com/k/zhibo_599/",
+            "@bounds": "[877,1737][925,1751]",
+            "@text": "淘宝直播"
+          },
+          {
+            "@tag": "a",
+            "@desc": "网红淘宝百科",
+            "@link": "https://bk.taobao.com/k/wanghong_598/",
+            "@bounds": "[997,1737][1021,1751]",
+            "@text": "网红"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/zhubo_601/",
+            "@bounds": "[1021,1737][1045,1751]",
+            "@text": "主播"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝好物网移动版",
+            "@link": "https://mgoods.taobao.com/",
+            "@bounds": "[1237,1737][1261,1751]",
+            "@text": "商品"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝百科",
+            "@link": "https://bk.taobao.com/",
+            "@bounds": "[1345,1737][1393,1751]",
+            "@text": "淘宝百科"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/",
+            "@bounds": "[1417,1737][1465,1751]",
+            "@text": "生活知识"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝好物网",
+            "@link": "https://goods.taobao.com/",
+            "@bounds": "[1525,1737][1573,1751]",
+            "@text": "购物生活"
+          }
+        ]
+      },
+      {
+        "@tag": "p",
+        "@bounds": "[169,1756][1737,1804]",
+        "@text": "通过提供多样化的等和服务，为消费者提供各类、、、等与购物体验。其中、、、、等更是赢得了用户口碑和良好的。在满足了广大消费者的不同需求，同时也为和提供了一个广阔的销售渠道。",
+        "children": [
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/taobaowangye_180/",
+            "@bounds": "[169,1761][217,1775]",
+            "@text": "淘宝网页"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/taobaonanzhuang_425/",
+            "@bounds": "[313,1761][337,1775]",
+            "@text": "男装"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/taobaonvzhuang_404/",
+            "@bounds": "[337,1761][361,1775]",
+            "@text": "女装"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/taobaonvxie_408/",
+            "@bounds": "[361,1761][385,1775]",
+            "@text": "女鞋"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/newbalance_36/",
+            "@bounds": "[565,1761][632,1775]",
+            "@text": "newbalance"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/converse_52/",
+            "@bounds": "[644,1761][695,1775]",
+            "@text": "converse"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/adidas_50/",
+            "@bounds": "[707,1761][744,1775]",
+            "@text": "adidas"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/nike_27/",
+            "@bounds": "[756,1761][779,1775]",
+            "@text": "nike"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/yundongxie/",
+            "@bounds": "[791,1761][827,1775]",
+            "@text": "运动鞋"
+          },
+          {
+            "@tag": "a",
+            "@desc": "篮球鞋",
+            "@link": "https://bk.taobao.com/k/lanqiuxie_5/",
+            "@bounds": "[839,1761][875,1775]",
+            "@text": "篮球鞋"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/oppo_279/",
+            "@bounds": "[959,1761][988,1775]",
+            "@text": "oppo"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/vivo_291",
+            "@bounds": "[1000,1761][1023,1775]",
+            "@text": "vivo"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/diannao_251/",
+            "@bounds": "[1035,1761][1059,1775]",
+            "@text": "电脑"
+          },
+          {
+            "@tag": "a",
+            "@desc": "音响百科知识",
+            "@link": "https://bk.taobao.com/k/yinxiang_276/",
+            "@bounds": "[1071,1761][1095,1775]",
+            "@text": "音响"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://shuma.taobao.com/topic/iphone17_1547/",
+            "@bounds": "[1107,1761][1158,1775]",
+            "@text": "iphone17"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/shouji_250/",
+            "@bounds": "[1158,1761][1182,1775]",
+            "@text": "手机"
+          },
+          {
+            "@tag": "a",
+            "@desc": "热门商品",
+            "@link": "https://guangtao.taobao.com/",
+            "@bounds": "[1194,1761][1242,1775]",
+            "@text": "热门商品"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://pingjia.taobao.com/",
+            "@bounds": "[1398,1761][1422,1775]",
+            "@text": "评价"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/taobaoshangjia_438/",
+            "@bounds": "[1662,1761][1710,1775]",
+            "@text": "淘宝卖家"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/taobaodianpu_399/",
+            "@bounds": "[169,1761][1734,1799]",
+            "@text": "淘宝店铺"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://pcdetail.taobao.com/",
+            "@bounds": "[301,1785][325,1799]",
+            "@text": "商品"
+          }
+        ]
+      },
+      {
+        "@tag": "p",
+        "@bounds": "[169,1804][1737,1828]",
+        "@text": "不定期推出各种活动，并在、、、等行业为您进行定制化推荐，提供担保交易(先收货后付款)等安全交易保障服务，并由商家提供退货承诺、破损补寄来保障消费者权益，也可以通过安心购物的同时还能畅享商城的。",
+        "children": [
+          {
+            "@tag": "a",
+            "@link": "https://bk.taobao.com/k/shoujitaobao_430/",
+            "@bounds": "[169,1809][217,1823]",
+            "@text": "手机淘宝"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝服装网",
+            "@link": "https://clothing.taobao.com/",
+            "@bounds": "[361,1809][385,1823]",
+            "@text": "服装"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝美妆网",
+            "@link": "https://beaut.taobao.com/",
+            "@bounds": "[397,1809][421,1823]",
+            "@text": "美妆"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝数码网",
+            "@link": "https://shuma.taobao.com/",
+            "@bounds": "[433,1809][457,1823]",
+            "@text": "数码"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝游戏网",
+            "@link": "https://tvgame.taobao.com/",
+            "@bounds": "[469,1809][493,1823]",
+            "@text": "游戏"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://pc.taobao.com/",
+            "@bounds": "[1270,1809][1330,1823]",
+            "@text": "淘宝客户端"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://jp.tao.co/",
+            "@bounds": "[1462,1809][1482,1823]",
+            "@text": "Tao"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://jianghu.taobao.com/topicId/123402",
+            "@bounds": "[1518,1809][1566,1823]",
+            "@text": "购物乐趣"
+          }
+        ]
+      },
+      {
+        "@tag": "p",
+        "@bounds": "[169,1828][1737,1852]",
+        "@text": "除了购物以外，淘宝网贴心的为您提供了//等生活娱乐工具，让你购物娱乐两不误！淘宝网不仅是您的购物平台，更是您的生活好伙伴！",
+        "children": [
+          {
+            "@tag": "a",
+            "@desc": "淘宝翻译",
+            "@link": "https://fanyi.taobao.com/",
+            "@bounds": "[385,1833][433,1847]",
+            "@text": "产品翻译"
+          },
+          {
+            "@tag": "a",
+            "@desc": "淘宝阅读网",
+            "@link": "https://jhbook.taobao.com/",
+            "@bounds": "[436,1833][460,1847]",
+            "@text": "阅读"
+          },
+          {
+            "@tag": "a",
+            "@link": "https://www.dingtalk.jp/",
+            "@bounds": "[464,1833][512,1847]",
+            "@text": "DingTalk"
+          }
+        ]
+      }
+    ]
+  }
+]

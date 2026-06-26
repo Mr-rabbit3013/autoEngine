@@ -1,0 +1,31 @@
+# 只包含空的 __init__.py（用于标识包结构，确保 .so 文件能被正确打包）
+# 排除所有非空的 .py 文件（包括 __main__.py 和非空的 __init__.py）
+global-exclude *.py
+# 但保留空的 __init__.py（必须在 exclude 之后明确包含）
+recursive-include desktop_client **/__init__.py
+
+# 包含 PyArmor 运行时所有文件
+recursive-include desktop_client/pyarmor_runtime_* *
+recursive-include desktop_client/*/pyarmor_runtime_* *
+recursive-include desktop_client/*/*/pyarmor_runtime_* *
+
+# 包含所有动态库文件（.so/.pyd 是编译后的二进制文件）
+recursive-include desktop_client *.so
+recursive-include desktop_client *.pyd
+recursive-include desktop_client *.dll
+recursive-include desktop_client *.dylib
+
+# 包含资源文件
+recursive-include desktop_client/resources *
+recursive-include desktop_client/drivers/automation_impl/uiautomation/bin *
+
+# 排除其他不必要的文件
+global-exclude *.pyc
+global-exclude *.pyo
+global-exclude __pycache__
+global-exclude .DS_Store
+global-exclude *.bak
+global-exclude *.c
+global-exclude *.cpp
+global-exclude *.pyx
+

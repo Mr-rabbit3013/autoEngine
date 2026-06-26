@@ -1,0 +1,1 @@
+# -*- coding:utf-8 -*-# Time:2023/12/19 19:24# Author:秋田# FileName:selector.py# SoftWare:PyCharmfrom engine_bridge.engine_android_bridge.engine_api.selector.by_selector import BySelectorclass OcrSelector(BySelector):    def __init__(self, rect, text):        super().__init__()        self.ocr_rect = rect        self.text = text

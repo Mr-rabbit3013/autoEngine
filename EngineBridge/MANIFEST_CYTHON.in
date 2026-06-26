@@ -1,0 +1,18 @@
+# 用于 Cython 编译的 MANIFEST.in
+# 包含编译后的扩展模块
+recursive-include engine_bridge *.so
+recursive-include engine_bridge *.pyd
+recursive-include engine_bridge *.dll
+recursive-include engine_bridge *.dylib
+
+# 排除原始 Python 文件（编译后不需要）
+recursive-exclude engine_bridge *.py
+recursive-exclude engine_bridge *.pyc
+recursive-exclude engine_bridge *.pyx
+recursive-exclude engine_bridge *.c
+recursive-exclude engine_bridge *.cpp
+
+# 排除缓存和临时文件
+recursive-exclude engine_bridge __pycache__
+global-exclude *.py[co]
+

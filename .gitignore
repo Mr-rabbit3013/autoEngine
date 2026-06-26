@@ -1,0 +1,28 @@
+/trace_logs/
+*.pyc
+/SampleAutoEngine/
+/dist/
+*.cpython-39.pyc
+/EngineCore/auto_engine_core.egg-info/
+/EngineApi/auto_engine_api.egg-info/
+*.pyc
+/EngineCore/engine_core.egg-info/
+/tests/playwright_extension_profile/
+
+# 运行时产生的截图/大文件目录（体积巨大，不纳入版本控制）
+/rpa_service_app/game_hall/screenshots/
+/tests/src/doudizhu_screenshots.zip
+/tests/src/doudizhu_screenshots/
+
+# 限制所有二进制大文件上传
+*.zip
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.whl
+*.egg-info/
+
+# Claude Code 本地配置/计划文件
+/.claude/

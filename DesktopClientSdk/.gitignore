@@ -1,0 +1,42 @@
+# Python 编译文件
+*.pyc
+*.pyo
+__pycache__/
+
+# Cython 编译产物（不在源代码中）
+# 注意：源代码目录中不应该有这些文件
+desktop_client/**/*.so
+desktop_client/**/*.pyd
+desktop_client/**/*.c
+desktop_client/**/*.cpp
+
+# 构建目录（包含所有编译产物）
+build/
+dist/
+*.egg-info/
+bkAutoRobot.egg-info/
+bkAutoDesktopSdk.egg-info/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# macOS
+*.DS_Store
+tests/temp.json
+# 日志
+*.log
+
+# 测试
+.pytest_cache/
+.coverage
+htmlcov/
+/build_lib/
+/bkAutoRobot.egg-info/
+/encryptDist/
+/app_configs.py
+/desktop_client_backup/
+/desktop_client_encrypted/

@@ -1,0 +1,9 @@
+*.DS_Store
+.idea/
+__pycache__/
+*.pyc
+*.log
+/dist/
+/build/
+/encryptDist/
+/auto_engine_core.egg-info/
