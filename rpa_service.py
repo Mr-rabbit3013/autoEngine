@@ -1326,7 +1326,10 @@ def run_cloud_robot_websocket(
         # 2. 停止 WebSocket 服务线程（关键！否则进程卡住不退出）
         print("[退出] 2. 停止 WebSocket 服务线程...", file=sys.stderr, flush=True)
         try:
-            from auto_engine_client.communications.websocket_comm_adapter import WebSocketCommunicationAdapter
+            # 注意：此处不能再 from ... import WebSocketCommunicationAdapter，
+            # 否则该名字会变成整个外层函数的局部变量，导致启动期 connect 回调
+            # 引用闭包时抛 "free variable referenced before assignment"。
+            # 直接使用模块顶层已导入的名字即可。
             WebSocketCommunicationAdapter.get_instance().stop_server_loop()
             print("[退出] 2. WebSocket stop_server_loop 已调用", file=sys.stderr, flush=True)
         except Exception as e:
