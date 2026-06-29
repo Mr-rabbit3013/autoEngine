@@ -205,6 +205,19 @@ class ReversalHeartbeatPublisher:
 
 
 if __name__ == "__main__":
+    # 从 rpa_service_config.json 读取心跳间隔（环境变量优先）
+    _config_path = _script_dir / "rpa_service_config.json"
+    if not os.environ.get("REVERSAL_HEARTBEAT_INTERVAL_SEC") and _config_path.is_file():
+        try:
+            with open(_config_path, "r", encoding="utf-8") as _f:
+                _cfg_data = json.load(_f)
+            _cfg_interval = _cfg_data.get("heartbeat_interval_sec")
+            if _cfg_interval is not None:
+                HEARTBEAT_INTERVAL_SEC = float(_cfg_interval)
+                logger.info("从配置文件读取心跳间隔: %.1fs", HEARTBEAT_INTERVAL_SEC)
+        except Exception as _e:
+            logger.warning("读取配置文件心跳间隔失败: %s，使用默认值", _e)
+
     heartbeat_holder: dict = {"publisher": None}
     try:
         logger.info("阶段1: 初始化云引擎配置（WebSocket + reversal heartbeat）...")

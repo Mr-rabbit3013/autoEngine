@@ -17,5 +17,6 @@
   "register_retry_interval": 2,
   "mock_enter_test_match": false,
   "mock_enter_url": "http://192.168.58.84:8000/api/v1/robot-sessions/mock/enter-test-match",
-  "dismiss_popups_enabled": false
+  "dismiss_popups_enabled": false,
+  "heartbeat_interval_sec": 5
 }

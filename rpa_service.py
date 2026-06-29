@@ -1382,8 +1382,8 @@ def main() -> None:
     parser.add_argument(
         "--heartbeat-interval",
         type=float,
-        default=HEARTBEAT_INTERVAL_SEC,
-        help="反控心跳间隔秒数 (默认 %.0f)" % HEARTBEAT_INTERVAL_SEC,
+        default=float(os.environ.get("REVERSAL_HEARTBEAT_INTERVAL_SEC", _svc_cfg.get("heartbeat_interval_sec", HEARTBEAT_INTERVAL_SEC))),
+        help="反控心跳间隔秒数 (默认 %s, 可配 rpa_service_config.json heartbeat_interval_sec)" % _svc_cfg.get("heartbeat_interval_sec", HEARTBEAT_INTERVAL_SEC),
     )
     parser.add_argument(
         "--no-agent",
