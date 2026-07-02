@@ -109,9 +109,10 @@ def _ocr_find_and_click(text: str, click_offset_y: int = -20) -> bool:
             logger.warning("[OCR点击] 未找到文本: %s", text)
             return False
         target = ocr_result[0]
-        x = int(target["rect"][2])
-        y = int(target["rect"][3]) + click_offset_y
-        logger.info("[OCR点击] 找到 '%s' at (%d, %d)", text, x, y)
+        r = target["rect"]
+        x = (int(r[0]) + int(r[2])) // 2
+        y = (int(r[1]) + int(r[3])) // 2 + click_offset_y
+        logger.info("[OCR点击] 找到 '%s' 中心点 at (%d, %d)", text, x, y)
         click(x, y)
         logger.info("[OCR点击] 已点击 '%s'", text)
         return True

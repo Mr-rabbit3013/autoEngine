@@ -198,6 +198,84 @@ def _load_config_bool(key: str, default: bool = False) -> bool:
         logger.error("[配置] 读取 %s 失败: %s", key, e)
         return default
 
+
+# ============================================================
+# 进入游戏按钮坐标记忆（按设备 ID 持久化到 rpa_service_config.json）
+# ============================================================
+# enter_game_hall 流程需要点击的按钮文本（顺序即点击顺序）
+ENTER_GAME_BUTTONS = ["我的游戏", "开始玩", "经典场", "rpa测试"]
+# config 文件中存储坐标的字段名，结构:
+# "enter_game_coords": {
+#     "<device_id>": {
+#         "我的游戏": {"x": 100, "y": 200},
+#         "开始玩":   {"x": ..., "y": ...},
+#         "经典场":   {"x": ..., "y": ...},
+#         "rpa测试":  {"x": ..., "y": ...},
+#     }
+# }
+_ENTER_GAME_COORDS_KEY = "enter_game_coords"
+
+
+def _load_enter_game_coords(device_id: str) -> dict:
+    """读取该设备在 enter_game_hall 流程中记忆的按钮坐标
+
+    Returns:
+        {button_text: {"x": int, "y": int}}，无记录返回空 dict
+    """
+    if not device_id or not os.path.isfile(_RPA_SERVICE_CONFIG_PATH):
+        return {}
+    try:
+        with open(_RPA_SERVICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        all_coords = data.get(_ENTER_GAME_COORDS_KEY, {})
+        if not isinstance(all_coords, dict):
+            return {}
+        coords = all_coords.get(device_id, {})
+        return coords if isinstance(coords, dict) else {}
+    except Exception as e:
+        logger.warning("[进入游戏] 读取坐标记忆失败: %s", e)
+        return {}
+
+
+def _save_enter_game_coords(device_id: str, coords: dict) -> None:
+    """保存该设备在 enter_game_hall 流程中识别到的按钮坐标到 config
+
+    Args:
+        device_id: 设备 ID
+        coords: {button_text: {"x": int, "y": int}}
+    """
+    if not device_id or not coords:
+        return
+    try:
+        data = {}
+        if os.path.isfile(_RPA_SERVICE_CONFIG_PATH):
+            with open(_RPA_SERVICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        if not isinstance(data, dict):
+            data = {}
+        all_coords = data.get(_ENTER_GAME_COORDS_KEY, {})
+        if not isinstance(all_coords, dict):
+            all_coords = {}
+        all_coords[device_id] = coords
+        data[_ENTER_GAME_COORDS_KEY] = all_coords
+        with open(_RPA_SERVICE_CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        logger.info("[进入游戏] 已保存按钮坐标记忆 device_id=%s coords=%s", device_id, coords)
+    except Exception as e:
+        logger.warning("[进入游戏] 保存坐标记忆失败: %s", e)
+
+
+def _has_full_enter_game_coords(memos: dict) -> bool:
+    """判断记忆坐标是否覆盖了 enter_game_hall 所需的全部按钮"""
+    if not memos:
+        return False
+    for btn in ENTER_GAME_BUTTONS:
+        coord = memos.get(btn)
+        if not coord or "x" not in coord or "y" not in coord:
+            return False
+    return True
+
+
 # 弹窗关闭按钮模板图片路径
 _POPUP_TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                    "close_btn_1.png"), \
@@ -309,7 +387,7 @@ def _dismiss_popups(device_id: str = "", match_id: str = "") -> None:
 
     for template_path, popup_name in popup_templates:
         # 等待弹窗出现（弹窗可能在点击后延迟出现）
-        time.sleep(1.5)
+        time.sleep(0.5)
 
         # 方案1: cv2 模板匹配
         closed = _close_popup_by_image(template_path, threshold=0.7)
@@ -452,7 +530,7 @@ def _normalize_remote_ocr_rect(rect_raw) -> Optional[tuple]:
       - (x, y, w, h) → (x, y, x+w, y+h)
 
     返回 (left, top, right, bottom) 或 None。
-    注意：game_entry_module 中点击逻辑会使用 rect[2]/rect[3] 作为右下角坐标，
+    注意：game_entry_module 中点击逻辑使用 rect 中心点 (left+right)/2, (top+bottom)/2，
     因此这里必须保持与 find_selector_by_ocr/OcrSelectorModel 一致的 l,t,r,b 格式。
     """
     try:
@@ -474,12 +552,13 @@ def _normalize_remote_ocr_rect(rect_raw) -> Optional[tuple]:
             return None
 
         # 四元组
+        # 远程 OCR 与本地 RapidOCR 同源，统一返回 (x, y, w, h)，
+        # 这里一律按 (x, y, w, h) → (x, y, x+w, y+h) 转换。
+        # （旧版用 "c<a 或 d<b 判定为 (l,t,r,b)" 的启发式有缺陷：
+        #   屏幕右下角的按钮 w/h 天然小于 x/y，会被误判为 (l,t,r,b)
+        #   导致中心点算偏，点击落空。）
         if isinstance(rect_raw, (list, tuple)) and len(rect_raw) == 4:
             a, b, c, d = rect_raw
-            # 与 tests/test_remote_ocr_vs_local.py 保持一致：默认按 (x,y,w,h) 转 l,t,r,b。
-            # 若第3/4个值小于第1/2个值，则更像已经是 (l,t,r,b)，原样返回。
-            if c < a or d < b:
-                return (a, b, c, d)
             return (a, b, a + c, b + d)
     except Exception:
         return None
@@ -709,11 +788,12 @@ def _ocr_find_and_click(
                 take_after_screenshot(action_name, device_id=device_id, match_id=match_id)
                 return False
 
-            # 取第一个匹配结果
+            # 取第一个匹配结果，使用中心点 + offset_y
             target = ocr_result[0]
-            x = int(target["rect"][2])
-            y = int(target["rect"][3]) + click_offset_y
-            logger.info("[OCR点击] 找到 '%s' at (%d, %d), offset_y=%d", text, x, y, click_offset_y)
+            r = target["rect"]
+            x = (int(r[0]) + int(r[2])) // 2
+            y = (int(r[1]) + int(r[3])) // 2 + click_offset_y
+            logger.info("[OCR点击] 找到 '%s' 中心点 at (%d, %d), offset_y=%d", text, x, y, click_offset_y)
 
         # SDK Appium 的 click 签名: click(x, y, times, click_event)
         click(x, y)
@@ -816,16 +896,62 @@ def _click_all_results(
     success_count = 0
     for i, target in enumerate(ocr_results):
         try:
-            x = int(target["rect"][2])
-            y = int(target["rect"][3]) + click_offset_y
-            logger.info("[批量点击] 点击第 %d 个结果 at (%d, %d)", i + 1, x, y)
+            r = target["rect"]
+            x = (int(r[0]) + int(r[2])) // 2
+            y = (int(r[1]) + int(r[3])) // 2 + click_offset_y
+            logger.info("[批量点击] 点击第 %d 个结果中心点 at (%d, %d)", i + 1, x, y)
             click(x, y)
             success_count += 1
-            time.sleep(0.5)  # 每次点击后短暂等待
+            # time.sleep(0.5)  # 每次点击后短暂等待
         except Exception as e:
             logger.error("[批量点击] 点击第 %d 个结果异常: %s", i + 1, e)
 
     return success_count
+
+
+def _click_game_button(text: str, memorized_coord: Optional[dict] = None) -> Optional[dict]:
+    """点击 enter_game_hall 流程中的按钮，返回点击坐标 {"x","y"}，失败返回 None
+
+    优先使用记忆坐标（直接点击）；无记忆坐标则 OCR 识别中心点点击。
+
+    Args:
+        text: 按钮文本
+        memorized_coord: 记忆坐标 {"x","y"}，为空/无效则走 OCR
+
+    Returns:
+        实际点击的坐标 {"x": int, "y": int}，失败返回 None
+    """
+    try:
+        from auto_engine_client.api.appium.automator import click, find_selector_by_ocr
+    except ImportError:
+        logger.error("[进入游戏] auto_engine_client.api.appium.automator 未安装")
+        return None
+
+    # 优先用记忆坐标
+    if memorized_coord and "x" in memorized_coord and "y" in memorized_coord:
+        x, y = int(memorized_coord["x"]), int(memorized_coord["y"])
+        try:
+            click(x, y)
+            logger.info("[进入游戏] 用记忆坐标点击 '%s' at (%d, %d)", text, x, y)
+            return {"x": x, "y": y}
+        except Exception as e:
+            logger.warning("[进入游戏] 记忆坐标点击 '%s' 异常: %s，回退 OCR", text, e)
+
+    # OCR 识别中心点点击
+    ocr_result = find_selector_by_ocr(text)
+    if not ocr_result:
+        logger.warning("[进入游戏] OCR 未找到 '%s'", text)
+        return None
+    try:
+        r = ocr_result[0]["rect"]
+        x = (int(r[0]) + int(r[2])) // 2
+        y = (int(r[1]) + int(r[3])) // 2
+        click(x, y)
+        logger.info("[进入游戏] OCR 识别 '%s' 中心点 at (%d, %d)", text, x, y)
+        return {"x": x, "y": y}
+    except Exception as e:
+        logger.warning("[进入游戏] OCR 点击 '%s' 异常: %s", text, e)
+        return None
 
 
 # ============================================================
@@ -947,6 +1073,12 @@ def enter_game_hall(data: str) -> str:
     initial_hand_count = data.get("initial_hand_count", 0)  # 初始手牌数（可选）
 
     try:
+        # 先关闭应用，确保干净的状态再启动
+        try:
+            close_game_app(device_id=device_id, match_id=match_id)
+        except Exception as e:
+            logger.warning("[进入游戏] 预关闭应用异常（忽略）: %s", e)
+
         package_name = _load_package_name()
         logger.info("[进入游戏] 开始执行 device_id=%s match_id=%s", device_id, match_id)
 
@@ -962,20 +1094,33 @@ def enter_game_hall(data: str) -> str:
         # 等待应用加载
         time.sleep(30)
 
+        # 读取该设备的按钮坐标记忆；记忆完整则优先用坐标点击，否则走 OCR
+        memos = _load_enter_game_coords(device_id)
+        use_memorized = _has_full_enter_game_coords(memos)
+        collected = {}  # 本次实际点击的坐标 {button_text: {"x","y"}}
+        if use_memorized:
+            logger.info("[进入游戏] 检测到完整坐标记忆，优先使用记忆坐标点击 device_id=%s", device_id)
+        else:
+            logger.info("[进入游戏] 无完整坐标记忆，使用 OCR 识别（成功后将保存坐标）device_id=%s", device_id)
+
         # Step 2: 点击"我的游戏"
-        logger.info("[进入游戏] Step 2: OCR 查找并点击 '我的游戏'")
-        if not _ocr_find_and_click("我的游戏", device_id=device_id, match_id=match_id):
+        logger.info("[进入游戏] Step 2: 点击 '我的游戏'")
+        coord = _click_game_button("我的游戏", memos.get("我的游戏") if use_memorized else None)
+        if not coord:
             _screenshot_url = _take_error_screenshot("click_我的游戏", device_id=device_id, match_id=match_id)
             return _error_response(1002, "未找到或点击 '我的游戏' 失败", {"step": "click_my_game", "error_screenshot": _screenshot_url})
+        collected["我的游戏"] = coord
 
         # 等待页面切换
-        time.sleep(2)
+        time.sleep(1)
 
         # Step 3: 点击"开始玩"
-        logger.info("[进入游戏] Step 3: OCR 查找并点击 '开始玩'")
-        if not _ocr_find_and_click("开始玩", device_id=device_id, match_id=match_id):
+        logger.info("[进入游戏] Step 3: 点击 '开始玩'")
+        coord = _click_game_button("开始玩", memos.get("开始玩") if use_memorized else None)
+        if not coord:
             _screenshot_url = _take_error_screenshot("click_开始玩", device_id=device_id, match_id=match_id)
             return _error_response(1003, "未找到或点击 '开始玩' 失败", {"step": "click_start_play", "error_screenshot": _screenshot_url})
+        collected["开始玩"] = coord
 
         # 等待加载牌局大厅
         time.sleep(4)
@@ -988,19 +1133,27 @@ def enter_game_hall(data: str) -> str:
             logger.info("[进入游戏] Step 3.5: 弹窗关闭已禁用(dismiss_popups_enabled=false)，跳过")
 
         # Step 4: 点击"经典场"
-        logger.info("[进入游戏] Step 4: OCR 查找并点击 '经典场'")
-        if not _ocr_find_and_click("经典场", device_id=device_id, match_id=match_id):
+        logger.info("[进入游戏] Step 4: 点击 '经典场'")
+        coord = _click_game_button("经典场", memos.get("经典场") if use_memorized else None)
+        if not coord:
             _screenshot_url = _take_error_screenshot("click_经典场", device_id=device_id, match_id=match_id)
             return _error_response(1004, "未找到或点击 '经典场' 失败", {"step": "click_classic_mode", "error_screenshot": _screenshot_url})
+        collected["经典场"] = coord
 
-        # 等待1.5秒
-        time.sleep(1.5)
+        # 等待1秒
+        time.sleep(1)
 
         # Step 5: 点击"rpa测试"（测试房间）
-        logger.info("[进入游戏] Step 5: OCR 查找并点击 'rpa测试'")
-        if not _ocr_find_and_click("rpa测试", device_id=device_id, match_id=match_id):
+        logger.info("[进入游戏] Step 5: 点击 'rpa测试'")
+        coord = _click_game_button("rpa测试", memos.get("rpa测试") if use_memorized else None)
+        if not coord:
             _screenshot_url = _take_error_screenshot("click_rpa测试", device_id=device_id, match_id=match_id)
             return _error_response(1005, "未找到或点击 'rpa测试' 失败", {"step": "click_rpa_test", "error_screenshot": _screenshot_url})
+        collected["rpa测试"] = coord
+
+        # 全部按钮点击成功 → 保存坐标记忆（OCR 模式或记忆坐标回退 OCR 时都会更新）
+        if _has_full_enter_game_coords(collected):
+            _save_enter_game_coords(device_id, collected)
 
         # Step 5.5: 点击"rpa测试"后截图，作为成功响应的证据
         logger.info("[进入游戏] Step 5.5: 截图（进入游戏完成）")
@@ -1208,7 +1361,7 @@ def bid_landlord(action: str = "call", device_id: str = "", match_id: str = "") 
 
             # 循环检测，每轮单次 OCR 同时检测所有目标
             click_state = False
-            max_rounds = 6  # 最多检测 60 轮（约 3 分钟），防止死循环
+            max_rounds = 20  # 最多检测 60 轮（约 3 分钟），防止死循环
             for round_idx in range(max_rounds):
                 time.sleep(0.3)
 
@@ -1251,7 +1404,7 @@ def bid_landlord(action: str = "call", device_id: str = "", match_id: str = "") 
 
             # 循环检测，每轮单次 OCR 同时检测所有目标
             click_state = False
-            max_rounds = 6  # 最多检测 60 轮（约 3 分钟），防止死循环
+            max_rounds = 20  # 最多检测 60 轮（约 3 分钟），防止死循环
             for round_idx in range(max_rounds):
                 time.sleep(0.3)
 
@@ -1317,7 +1470,7 @@ def start_next_round(device_id: str = "", match_id: str = "", room_id: str = "")
     """
     try:
         logger.info("[开始下一局] 开始执行 device_id=%s match_id=%s room_id=%s", device_id, match_id, room_id)
-        time.sleep(1)
+        # time.sleep(1)
 
         # 单次 OCR 扫描所有文本
         all_texts, _ = _ocr_scan_all()
@@ -1332,7 +1485,7 @@ def start_next_round(device_id: str = "", match_id: str = "", room_id: str = "")
                 if retry > 0:
                     # 重试前重新 OCR 识别
                     logger.info("[开始下一局] 点击 room_id='%s' 失败，重新 OCR 识别 (第 %d 次)", room_id, retry + 1)
-                    time.sleep(1)
+                    # time.sleep(1)
                     all_texts, _ = _ocr_scan_all()
 
                 found_item = None
@@ -1352,7 +1505,7 @@ def start_next_round(device_id: str = "", match_id: str = "", room_id: str = "")
 
                 logger.info("[开始下一局] 找到包含 room_id='%s' 的文本: '%s'，点击", room_id, found_item)
                 if _ocr_find_and_click(found_item, device_id=device_id, match_id=match_id):
-                    time.sleep(0.5)
+                    # time.sleep(0.5)
                     logger.info("[开始下一局] 点击 room_id 文本 '%s' 成功", found_item)
                     room_found_and_clicked = True
                     break
@@ -1372,7 +1525,7 @@ def start_next_round(device_id: str = "", match_id: str = "", room_id: str = "")
                 logger.warning("[开始下一局] %d 次点击 room_id='%s' 均失败，兜底点击 '快速开始'",
                                max_room_click_retries, room_id)
                 if _ocr_find_and_click("快速开始", device_id=device_id, match_id=match_id):
-                    time.sleep(0.5)
+                    # time.sleep(0.5)
                     logger.info("[开始下一局] 兜底点击 '快速开始' 成功")
                     return _success_response({"action": "快速开始", "fallback": True})
                 else:
@@ -1390,7 +1543,7 @@ def start_next_round(device_id: str = "", match_id: str = "", room_id: str = "")
             if results:
                 logger.info("[开始下一局] 找到 '%s'，点击", btn_text)
                 if _ocr_find_and_click(btn_text, device_id=device_id, match_id=match_id):
-                    time.sleep(0.5)
+                    # time.sleep(0.5)
                     logger.info("[开始下一局] 点击 '%s' 成功 device_id=%s match_id=%s", btn_text, device_id, match_id)
                     return _success_response({"action": btn_text})
                 else:
@@ -1880,14 +2033,17 @@ def _handle_confirm_popup(event_type: str, log_tag: str, success_msg: str,
         click_ok = False
         if confirm_coords:
             try:
-                # rect 格式: (x1, y1, x2, y2)，点击右下角偏移位置
+                # rect 格式: (x1, y1, x2, y2) 即 (left, top, right, bottom)
+                # 使用中心点点击，比右下角更可靠（右下角可能落在按钮边缘外）
                 rect = confirm_coords[0].get("rect", ())
                 if isinstance(rect, (tuple, list)) and len(rect) == 4:
-                    x, y = int(rect[2]), int(rect[3])
+                    x = (int(rect[0]) + int(rect[2])) // 2
+                    y = (int(rect[1]) + int(rect[3])) // 2
                     from auto_engine_client.api.appium.automator import click
                     click(x, y)
                     click_ok = True
-                    logger.info("%s 使用 matched 坐标点击 '确定' at (%d, %d)", log_tag, x, y)
+                    logger.info("%s 使用 matched 坐标点击 '确定' 中心点 at (%d, %d) [rect=%s]",
+                                log_tag, x, y, tuple(rect))
             except Exception as e:
                 logger.warning("%s 使用 matched 坐标点击 '确定' 失败: %s", log_tag, e)
 
@@ -2778,6 +2934,335 @@ def _verify_play_result(cards_str: str, screenshot_url: str,
     return result
 
 
+# ============================================================
+# 核心业务函数: 触发远端注册接口
+# ============================================================
+def register_device(data: str = "") -> str:
+    """触发远端注册接口 — 引擎启动后、云端链接初始化时调用
+
+    从 rpa_service_config.json 读取注册配置，向客户端的注册接口 POST 设备信息。
+    支持重试（register_max_retries / register_retry_interval）。
+
+    配置项（rpa_service_config.json）:
+      register_client_host    — 客户端服务 IP（默认 127.0.0.1）
+      register_client_port    — 客户端服务端口（默认 8000）
+      register_api_path       — 注册接口路径（默认 /api/v1/devices/register）
+      register_max_retries    — 最大重试次数（默认 5）
+      register_retry_interval — 重试间隔秒数（默认 2）
+
+    环境变量可覆盖:
+      RPA_REGISTER_CLIENT_HOST / RPA_REGISTER_CLIENT_PORT / RPA_REGISTER_API_PATH
+
+    Args:
+        data: JSON 字符串，可选字段:
+            - device_id: 设备 ID（优先取 data 中的值，缺失则从配置文件读取）
+            - ws_port: WebSocket 端口（优先取 data 中的值，缺失则从配置文件读取）
+            - target_id: engine_core 的 targetId（可选）
+            - role: 角色 mobile/pc（默认 mobile）
+
+    Returns:
+        JSON 字符串: {"code": 0, "message": "ok", "data": {"register_url": "...", "status": 200}}
+                    或 {"code": 非0, "message": "错误说明", "data": null}
+
+    远程调用示例:
+      invoke_native_method(
+          className='rpa_service_app.game_hall.game_entry_module',
+          methodName='register_device',
+          parameterTypes=['str'],
+          params=['{"device_id": "10AD952G9H000G2", "ws_port": 8766}']
+      )
+    """
+    # 解析参数
+    device_id = ""
+    ws_port = 0
+    target_id = ""
+    role = "mobile"
+    if data and isinstance(data, str):
+        data_stripped = data.strip()
+        if data_stripped.startswith("{"):
+            try:
+                parsed = json.loads(data_stripped)
+                device_id = parsed.get("device_id", "")
+                ws_port = int(parsed.get("ws_port", 0))
+                target_id = parsed.get("target_id", "")
+                role = parsed.get("role", "mobile")
+            except (json.JSONDecodeError, TypeError, ValueError):
+                device_id = data_stripped
+        else:
+            device_id = data_stripped
+
+    try:
+        import requests
+    except ImportError:
+        logger.error("[远程注册] requests 未安装，无法调用注册接口: pip install requests")
+        return _error_response(7001, "requests 库未安装，无法调用注册接口")
+
+    # 从配置文件加载注册配置
+    reg_cfg = _load_register_config()
+    client_host = str(reg_cfg.get("register_client_host", "127.0.0.1"))
+    client_port = int(reg_cfg.get("register_client_port", 8000))
+    api_path = str(reg_cfg.get("register_api_path", "/api/v1/devices/register"))
+    max_retries = int(reg_cfg.get("register_max_retries", 5))
+    retry_interval = int(reg_cfg.get("register_retry_interval", 2))
+
+    # 环境变量覆盖
+    env_host = os.environ.get("RPA_REGISTER_CLIENT_HOST", "").strip()
+    if env_host:
+        client_host = env_host
+    env_port = os.environ.get("RPA_REGISTER_CLIENT_PORT", "").strip()
+    if env_port:
+        try:
+            client_port = int(env_port)
+        except ValueError:
+            pass
+    env_path = os.environ.get("RPA_REGISTER_API_PATH", "").strip()
+    if env_path:
+        api_path = env_path
+
+    # device_id / ws_port 优先取参数，缺失则从配置文件读取
+    if not device_id:
+        device_id = str(reg_cfg.get("device_id", ""))
+    if not ws_port:
+        try:
+            ws_port = int(reg_cfg.get("ws_port", 8766))
+        except (ValueError, TypeError):
+            ws_port = 8766
+
+    register_url = "http://{}:{}{}".format(client_host, client_port, api_path)
+
+    # 获取本机局域网 IP
+    import socket as _socket
+    local_ip = "127.0.0.1"
+    try:
+        s = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        local_ip = s.getsockname()[0]
+    except Exception:
+        local_ip = "127.0.0.1"
+    finally:
+        try:
+            s.close()
+        except Exception:
+            pass
+
+    payload = {
+        "device_id": device_id,
+        "ip": local_ip,
+        "port": ws_port,
+        "ws_url": "ws://{}:{}".format(local_ip, ws_port),
+        "target_id": target_id,
+        "device_name": "{}-{}".format(role, device_id),
+        "extra": {
+            "role": role,
+            "platform": "android" if role == "mobile" else "pc",
+        },
+    }
+
+    logger.info("[远程注册] 向 %s 注册设备信息: device_id=%s ip=%s port=%d target_id=%s",
+                register_url, device_id, local_ip, ws_port, target_id)
+
+    # 带重试的注册请求
+    for attempt in range(max_retries):
+        try:
+            resp = requests.post(register_url, json=payload, timeout=10)
+            logger.info("[远程注册] 注册响应: status=%d body=%s", resp.status_code, resp.text[:500])
+            if resp.status_code == 200:
+                resp_data = resp.json()
+                logger.info("[远程注册] 注册成功: %s, ws_connected=%s",
+                            resp_data.get("message"), resp_data.get("ws_connected"))
+                return _success_response({
+                    "register_url": register_url,
+                    "status": resp.status_code,
+                    "response": resp_data,
+                })
+            else:
+                logger.warning("[远程注册] 注册返回非 200: status=%d body=%s",
+                               resp.status_code, resp.text[:200])
+                if attempt < max_retries - 1:
+                    time.sleep(retry_interval)
+                    continue
+                return _error_response(7002,
+                                       "注册失败: HTTP %d" % resp.status_code,
+                                       {"register_url": register_url, "status": resp.status_code,
+                                        "body": resp.text[:300]})
+        except requests.exceptions.ConnectionError:
+            if attempt < max_retries - 1:
+                logger.info("[远程注册] 客户端服务尚未就绪，%ds后重试 (attempt=%d/%d)",
+                            retry_interval, attempt + 1, max_retries)
+                time.sleep(retry_interval)
+            else:
+                logger.warning("[远程注册] 客户端服务连接失败，已重试 %d 次", max_retries)
+                return _error_response(7003,
+                                       "客户端服务连接失败，已重试 %d 次" % max_retries,
+                                       {"register_url": register_url})
+        except Exception as e:
+            logger.error("[远程注册] 注册异常: %s", e)
+            return _error_response(7099, "注册异常: %s" % str(e))
+
+    return _error_response(7004, "注册失败，已耗尽重试次数")
+
+
+# ============================================================
+# 核心业务函数: 触发远端注销接口
+# ============================================================
+def unregister_device(data: str = "") -> str:
+    """触发远端注销接口 — 引擎退出或设备离线时调用
+
+    从 rpa_service_config.json 读取注销配置，向客户端的注销接口 DELETE 设备信息。
+    RESTful 风格: DELETE {unregister_api_path}/{device_id}
+
+    配置项（rpa_service_config.json）:
+      register_client_host    — 客户端服务 IP（默认 127.0.0.1）
+      register_client_port    — 客户端服务端口（默认 8000）
+      unregister_api_path     — 注销接口基路径（默认 /api/v1/devices）
+
+    环境变量可覆盖:
+      RPA_REGISTER_CLIENT_HOST / RPA_REGISTER_CLIENT_PORT / RPA_UNREGISTER_API_PATH
+
+    Args:
+        data: JSON 字符串或纯字符串:
+            - JSON: '{"device_id": "10AD952G9H000G2"}'
+            - 纯字符串: "10AD952G9H000G2"（直接作为 device_id）
+            - 空字符串: 从配置文件读取 device_id
+
+    Returns:
+        JSON 字符串: {"code": 0, "message": "ok", "data": {"unregister_url": "...", "status": 200}}
+                    或 {"code": 非0, "message": "错误说明", "data": null}
+
+    远程调用示例:
+      invoke_native_method(
+          className='rpa_service_app.game_hall.game_entry_module',
+          methodName='unregister_device',
+          parameterTypes=['str'],
+          params=['{"device_id": "10AD952G9H000G2"}']
+      )
+    """
+    # 解析参数
+    device_id = ""
+    if data and isinstance(data, str):
+        data_stripped = data.strip()
+        if data_stripped.startswith("{"):
+            try:
+                parsed = json.loads(data_stripped)
+                device_id = parsed.get("device_id", "")
+            except (json.JSONDecodeError, TypeError):
+                device_id = data_stripped
+        else:
+            device_id = data_stripped
+
+    # device_id 优先取参数，缺失则从配置文件读取
+    if not device_id:
+        reg_cfg = _load_register_config()
+        device_id = str(reg_cfg.get("device_id", ""))
+
+    if not device_id:
+        return _error_response(7101, "device_id 为空，无法注销")
+
+    try:
+        import requests
+    except ImportError:
+        logger.error("[远程注销] requests 未安装，无法调用注销接口: pip install requests")
+        return _error_response(7102, "requests 库未安装，无法调用注销接口")
+
+    # 从配置文件加载注销配置
+    reg_cfg = _load_register_config()
+    client_host = str(reg_cfg.get("register_client_host", "127.0.0.1"))
+    client_port = int(reg_cfg.get("register_client_port", 8000))
+    api_path = str(reg_cfg.get("unregister_api_path", "/api/v1/devices")).strip().rstrip("/")
+
+    # 环境变量覆盖
+    env_host = os.environ.get("RPA_REGISTER_CLIENT_HOST", "").strip()
+    if env_host:
+        client_host = env_host
+    env_port = os.environ.get("RPA_REGISTER_CLIENT_PORT", "").strip()
+    if env_port:
+        try:
+            client_port = int(env_port)
+        except ValueError:
+            pass
+    env_unreg_path = os.environ.get("RPA_UNREGISTER_API_PATH", "").strip()
+    if env_unreg_path:
+        api_path = env_unreg_path.strip().rstrip("/")
+
+    # 兼容旧配置：末尾若带 /unregister，剥掉后按 RESTful 拼路径
+    if api_path.endswith("/unregister"):
+        api_path = api_path[: -len("/unregister")]
+    if not api_path:
+        api_path = "/api/v1/devices"
+
+    # URL 安全拼接基路径与 device_id
+    unregister_url = "http://{}:{}{}/{}".format(client_host, client_port, api_path, device_id)
+
+    logger.info("[远程注销] DELETE %s", unregister_url)
+
+    try:
+        resp = requests.delete(unregister_url, timeout=5)
+        if 200 <= resp.status_code < 300:
+            logger.info("[远程注销] 成功: status=%d body=%s", resp.status_code, resp.text[:300])
+            return _success_response({
+                "unregister_url": unregister_url,
+                "status": resp.status_code,
+            })
+        else:
+            # 404 表示云端本就没该设备记录（可能已注销），按成功处理
+            if resp.status_code == 404:
+                logger.info("[远程注销] 404 设备不存在（可能已注销），视为成功: %s", unregister_url)
+                return _success_response({
+                    "unregister_url": unregister_url,
+                    "status": resp.status_code,
+                    "note": "device not found, treated as success",
+                })
+            logger.warning("[远程注销] 业务失败: status=%d body=%s", resp.status_code, resp.text[:300])
+            return _error_response(7103,
+                                   "注销失败: HTTP %d" % resp.status_code,
+                                   {"unregister_url": unregister_url, "status": resp.status_code,
+                                    "body": resp.text[:300]})
+    except requests.exceptions.ConnectionError:
+        logger.warning("[远程注销] 连接失败，云端服务可能不可达: %s", unregister_url)
+        return _error_response(7104,
+                               "云端服务连接失败",
+                               {"unregister_url": unregister_url})
+    except Exception as e:
+        logger.error("[远程注销] 注销异常: %s", e)
+        return _error_response(7199, "注销异常: %s" % str(e))
+
+
+# ============================================================
+# 辅助函数: 加载注册配置（从 rpa_service_config.json）
+# ============================================================
+def _load_register_config() -> dict:
+    """从 rpa_service_config.json 加载注册相关配置，缺失字段用默认值兜底
+
+    Returns:
+        配置字典
+    """
+    defaults = {
+        "device_id": "",
+        "register_client_host": "127.0.0.1",
+        "register_client_port": 8000,
+        "register_api_path": "/api/v1/devices/register",
+        "unregister_api_path": "/api/v1/devices",
+        "register_max_retries": 5,
+        "register_retry_interval": 2,
+        "ws_port": 8766,
+    }
+
+    if not os.path.isfile(_RPA_SERVICE_CONFIG_PATH):
+        return defaults
+
+    try:
+        with open(_RPA_SERVICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            for k, v in data.items():
+                if v is not None and k in defaults:
+                    defaults[k] = v
+    except Exception as e:
+        logger.error("[配置] 读取注册配置失败: %s", e)
+
+    return defaults
+
+
 __all__ = [
     "enter_game_hall",
     "enable_hosting",
@@ -2790,6 +3275,8 @@ __all__ = [
     "call_card_recognition_api",
     "execute_scene_action",
     "cancel_event_wait",
+    "register_device",
+    "unregister_device",
     "ACTION_PLAY",
     "ACTION_PASS",
     "EVENT_GAME_TURN_START",

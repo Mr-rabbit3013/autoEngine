@@ -124,5 +124,31 @@ class GameEntryRemoteObject:
         from rpa_service_app.game_hall.game_entry_module import cancel_event_wait
         return cancel_event_wait(robot_id)
 
+    def register_device(self, data: str = '') -> str:
+        """触发远端注册接口 — 引擎启动后、云端链接初始化时调用
+
+        从 rpa_service_config.json 读取 register_api_path 等配置，
+        向客户端注册接口 POST 设备信息，支持重试。
+
+        Args:
+            data: JSON 字符串，可选字段 device_id/ws_port/target_id/role；
+                  空字符串则全部从配置文件读取
+        """
+        from rpa_service_app.game_hall.game_entry_module import register_device
+        return register_device(data)
+
+    def unregister_device(self, data: str = '') -> str:
+        """触发远端注销接口 — 引擎退出或设备离线时调用
+
+        从 rpa_service_config.json 读取 unregister_api_path 等配置，
+        向客户端注销接口 DELETE 设备信息。
+
+        Args:
+            data: JSON 字符串或纯字符串 device_id；
+                  空字符串则从配置文件读取 device_id
+        """
+        from rpa_service_app.game_hall.game_entry_module import unregister_device
+        return unregister_device(data)
+
 
 __all__ = ["GameEntryRemoteObject"]

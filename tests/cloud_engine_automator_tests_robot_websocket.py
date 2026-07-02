@@ -31,11 +31,12 @@ from engine_core.logger import logger
 # WS_URL = "ws://172.16.48.159:8765"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
 # WS_URL = "ws://127.0.0.1:8765"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
 # TARGET_ID = "robot_target_id"  # 机器人目标 ID
-WS_URL = "ws://192.168.58.27:8768"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
+WS_URL = "ws://192.168.58.27:8765"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
+# WS_URL = "ws://192.168.58.27:8768"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
 # TARGET_ID = "device_001"  # 机器人目标 ID
 # TARGET_ID = "RFCX60B0LBN"  # 机器人目标 ID
-# TARGET_ID = "10AD952G9H000G2"  # 机器人目标 ID
-TARGET_ID = "QOIJNZSCEAUC75Z5"  # 机器人目标 ID
+TARGET_ID = "10AD952G9H000G2"  # 机器人目标 ID
+# TARGET_ID = "QOIJNZSCEAUC75Z5"  # 机器人目标 ID
 # WS_URL = "ws://192.168.58.90:8765"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
 # APP_PKG = "com.autobee.engine.app"
 # APP_ACTIVITY = "com.cloud.engine.app.MainActivity"
@@ -90,12 +91,14 @@ def into_game():
     print("==============================已进入游戏==============================")
     my_ganme_ocr = find_selector_by_ocr("我的游戏")
     game_1 = my_ganme_ocr[0]
-    click((int(game_1["rect"][2]), int(game_1["rect"][3]) - 20))
+    gr = game_1["rect"]
+    click(((int(gr[0]) + int(gr[2])) // 2, (int(gr[1]) + int(gr[3])) // 2))
     print("==============================已点击我的游戏==============================")
     time.sleep(5)
     start_ocr = find_selector_by_ocr("开始玩")
     start_1 = start_ocr[0]
-    click((int(start_1["rect"][2]), int(start_1["rect"][3]) - 20))
+    sr = start_1["rect"]
+    click(((int(sr[0]) + int(sr[2])) // 2, (int(sr[1]) + int(sr[3])) // 2))
     print("==============================已点击开始玩==============================")
     return True
 

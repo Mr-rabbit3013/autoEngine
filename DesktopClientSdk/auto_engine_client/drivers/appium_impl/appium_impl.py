@@ -109,7 +109,7 @@ class EngineAppiumClient(object):
             logger.info("[Appium] 初始化 driver, remote_url=%s", remote_url)
             self._last_caps = desired_caps or {}
             self._last_remote_url = remote_url
-            # 兼容“刚启动 Appium Server 尚未 ready”的场景：做短时间重试，避免主流程卡死
+            # 兼容"刚启动 Appium Server 尚未 ready"的场景：做短时间重试，避免主流程卡死
             last_err: Optional[Exception] = None
             deadline = time.time() + float(os.environ.get("AUTOENGINE_APPIUM_INIT_RETRY_SECONDS", "15"))
             while time.time() < deadline:
@@ -319,31 +319,50 @@ class EngineAppiumClient(object):
         与 EngineWebdriverClient 接口保持一致：
         - selector: 可以是坐标元组 (x, y) 或 BySelector。
         - click_event: 当前实现不区分单击/双击，仅做单击。
+
+        遇到会话失效/Instrumentation 崩溃时，自动重建会话并重试一次。
         """
         with self._lock:
             if not self.driver:
                 raise RuntimeError("Appium driver 尚未初始化")
 
-            for _ in range(times):
-                if isinstance(selector, tuple) and len(selector) >= 2:
-                    x, y = selector[0], selector[1]
-                    self.driver.tap([(x, y)])
-                elif isinstance(selector, BySelector):
-                    elem = self._find_element_by_selector(selector, timeout)
-                    if elem is None:
-                        return False
-                    elem.click()
-                else:
-                    return False
-        return True
+            for attempt in range(2):
+                try:
+                    for _ in range(times):
+                        if isinstance(selector, tuple) and len(selector) >= 2:
+                            x, y = selector[0], selector[1]
+                            self.driver.tap([(x, y)])
+                        elif isinstance(selector, BySelector):
+                            elem = self._find_element_by_selector(selector, timeout)
+                            if elem is None:
+                                return False
+                            elem.click()
+                        else:
+                            return False
+                    return True
+                except Exception as e:
+                    if attempt == 0 and self._is_session_dead_error(e):
+                        logger.warning("[Appium] click 检测到会话失效/Instrumentation 崩溃，尝试重连后重试: %s", e)
+                        if self._reconnect():
+                            continue
+                    raise
 
     def click_location(self, x: int, y: int, times: int, click_event) -> bool:
+        """点击指定坐标，遇到会话失效/Instrumentation 崩溃时自动重连重试。"""
         with self._lock:
             if not self.driver:
                 raise RuntimeError("Appium driver 尚未初始化")
-            for _ in range(times):
-                self.driver.tap([(x, y)])
-        return True
+            for attempt in range(2):
+                try:
+                    for _ in range(times):
+                        self.driver.tap([(x, y)])
+                    return True
+                except Exception as e:
+                    if attempt == 0 and self._is_session_dead_error(e):
+                        logger.warning("[Appium] click_location 检测到会话失效/Instrumentation 崩溃，尝试重连后重试: %s", e)
+                        if self._reconnect():
+                            continue
+                    raise
 
     def touch(self, selector, times: int, timeout: float) -> bool:
         """触控语义与 click 基本一致，这里直接复用 click 实现。"""
@@ -397,7 +416,7 @@ class EngineAppiumClient(object):
     # ---------- 手势 ----------
     def swipe_location(self, start_x: int, start_y: int, end_x: int, end_y: int, steps: int) -> bool:
         """
-        统一按“步长”语义执行：
+        统一按"步长"语义执行：
         - steps 表示路径被离散成多少步，而不是 Appium 原生 swipe 的 duration(ms)。
         """
         if steps <= 0:
@@ -441,7 +460,7 @@ class EngineAppiumClient(object):
         return False
 
     def drag_location(self, start_x: int, start_y: int, end_x: int, end_y: int, steps: int) -> bool:
-        # drag 与 swipe 共用“按步长离散路径”的语义
+        # drag 与 swipe 共用"按步长离散路径"的语义
         return self.swipe_location(start_x, start_y, end_x, end_y, steps)
 
     def drag(self, *args) -> bool:
@@ -479,7 +498,7 @@ class EngineAppiumClient(object):
         与 EngineWebdriverClient 接口对齐：按点阵执行一系列滑动。
         语义对齐 Web 端 drag_array/swipe_array：
         - 将整条路径按总步数 steps 均分；
-        - 逐步沿路径推进，而不是“每段都跑一遍 steps”。
+        - 逐步沿路径推进，而不是"每段都跑一遍 steps"。
         """
         if not isinstance(arrayPoints, (list, tuple)) or len(arrayPoints) < 2 or steps <= 0:
             return False
@@ -628,11 +647,14 @@ class EngineAppiumClient(object):
 
     @staticmethod
     def _is_session_dead_error(err: Exception) -> bool:
-        """判断异常是否为“会话已终止/不存在”类错误。
+        """判断异常是否为"会话已终止/不存在"类错误。
 
         Appium Server 在会话因 newCommandTimeout 超时、被 quit、或 server/设备重启
         后回收时，下发任何命令都会返回 NoSuchDriverError / InvalidSessionIdException。
         此时 Python 端的 self.driver 对象仍非空，需要重建会话。
+
+        同时检测 UiAutomator2 instrumentation 进程崩溃（UnknownError），
+        这种情况下会话同样不可用，需要重建。
         """
         msg = str(err).lower()
         markers = (
@@ -641,6 +663,9 @@ class EngineAppiumClient(object):
             "invalid session id",
             "invalidsessionidexception",
             "session id is null",
+            # UiAutomator2 instrumentation 进程崩溃
+            "instrumentation process is not running",
+            "cannot be proxied to uiautomator2 server",
         )
         return any(m in msg for m in markers)
 
@@ -923,7 +948,7 @@ class EngineAppiumClient(object):
                         if text:
                             node["@text"] = text
 
-                        # 补充状态字段：即便为 false 也保留，便于后续分析“不可见/不可点”节点
+                        # 补充状态字段：即便为 false 也保留，便于后续分析"不可见/不可点"节点
                         state_attr_map = {
                             "clickable": "@clickable",
                             "enabled": "@enabled",

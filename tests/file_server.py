@@ -27,6 +27,7 @@ def get_local_ip():
 # 配置：端口和共享目录
 PORT = 8000
 DIRECTORY = os.path.join(_repo_root, "rpa_service_app", "game_hall", "screenshots")
+# DIRECTORY = os.path.join(_repo_root, "tests", "src", "doudizhu_screenshots")
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

@@ -24,6 +24,7 @@ import os
 import sys, json
 import time
 import random
+import threading
 
 from engine_api.remote.remote_controller import invoke_native_method, called_remote_function
 from engine_api.remote.remote_object import RemoteObject
@@ -65,13 +66,28 @@ SCREENSHOT_DIR = os.environ.get(
 )
 
 # 每轮截图时长（秒）
-ROUND_DURATION = 100  # 两分钟
+ROUND_DURATION = 120  # 两分钟
 
 # 截图间隔（秒）
 SHOT_INTERVAL = 3  # 每三秒截一次
 
 # 图片前缀
 IMAGE_PREFIX = "doudizhu"
+
+# ── 固定点击坐标（按钮中心点） ──────────────────────────────────
+# 形态1（有"不出"）：提示 (1184,559,1334,621) → 中心 (1259,590)
+# 形态2（无"不出"）：提示 (794,559,944,622)  → 中心 (869,590)
+BTN_HINT_X_WITH_PASS, BTN_HINT_Y = 1259, 590    # 形态1: 有"不出"时提示坐标
+BTN_HINT_X_NO_PASS, _ = 869, 590                 # 形态2: 无"不出"时提示坐标
+# "出牌"按钮中心（两种形态不变）: rect (1547,564,1693,629) → 中心 (1620,596)
+BTN_PLAY_X, BTN_PLAY_Y = 1620, 596
+
+# ── 远程 OCR 配置 ──────────────────────────────────────────────
+# 远程 GPU OCR 接口（POST，请求 {"uuid": str, "img": "<图片URL>"}）
+REMOTE_OCR_URL = os.environ.get("REMOTE_OCR_URL", "http://192.168.102.144:9001/ocr/rapidocr")
+# 截图文件服务器 URL 前缀（截图本地路径 → HTTP URL 映射）
+SCREENSHOT_FILE_SERVER_URL = os.environ.get(
+    "SCREENSHOT_FILE_SERVER_URL", "http://192.168.58.27:8000")
 # ── 配置区结束 ──────────────────────────────────────────────
 
 
@@ -179,59 +195,201 @@ def add_silver(linkid,credent):
 
 
 def start_():
-    my_ganme_ocr = find_selector_by_ocr("快速开始")
-    if my_ganme_ocr:
-        print(my_ganme_ocr)
-        game_1 = my_ganme_ocr[0]
-        click((int(game_1["rect"][2]), int(game_1["rect"][3]) - 20))
-    else:
-        my_ganme_ocr = find_selector_by_ocr("准备")
-        if my_ganme_ocr:
-            print(my_ganme_ocr)
-            game_1 = my_ganme_ocr[0]
-            click((int(game_1["rect"][2]), int(game_1["rect"][3]) - 20))
-    time.sleep(6)
-    # my_ganme_ocr = find_selector_by_ocr("叫地主")
-    # if my_ganme_ocr:
-    #     game_1 = my_ganme_ocr[0]
-    #     click((int(game_1["rect"][2]), int(game_1["rect"][3]) - 20))
-    # else:
-    #     my_ganme_ocr = find_selector_by_ocr("抢地主")
-    #     if my_ganme_ocr:
-    #         game_1 = my_ganme_ocr[0]
-    #         click((int(game_1["rect"][2]), int(game_1["rect"][3]) - 20))
+    """点击"快速开始"或"准备"进入对局，使用远程 OCR + 中心点点击，带重试"""
+    for attempt in range(5):
+        if _ocr_find_and_click("快速开始"):
+            return True
+        if _ocr_find_and_click("准备"):
+            return True
+        print("  ⚠️ 未找到 '快速开始'/'准备'，2秒后重试 ({}/5)".format(attempt + 1, 5))
+        time.sleep(2)
+
+    print("  ❌ 5次重试后仍未找到 '快速开始'/'准备'")
+    return False
 
 
-def run_screenshot_loop():
+def _local_path_to_url(local_path: str) -> str:
+    """将截图本地路径转换为文件服务器 HTTP URL
+
+    例: C:\\...\\doudizhu_screenshots\\doudizhu_1_3.jpg
+        → http://192.168.58.27:8000/doudizhu_screenshots/doudizhu_1_3.jpg
     """
-    主循环：每两分钟为一个对局轮次，轮次内每隔 3 秒截图一次。
-    每轮结束后暂停，等待用户按 Enter 继续。
+    if not local_path or not SCREENSHOT_FILE_SERVER_URL:
+        return ""
+    # 统一用 / 分隔
+    normalized = local_path.replace("\\", "/")
+    # 截取截图目录之后的相对路径
+    base = SCREENSHOT_DIR.replace("\\", "/").rstrip("/")
+    if normalized.startswith(base + "/"):
+        relative = normalized[len(base) + 1:]
+        return SCREENSHOT_FILE_SERVER_URL.rstrip("/") + "/" + relative
+    # 兜底：直接拼接文件名
+    filename = os.path.basename(local_path)
+    return SCREENSHOT_FILE_SERVER_URL.rstrip("/") + "/" + filename
+
+
+def _call_remote_ocr(img_url: str, timeout: float = 30.0) -> list:
+    """调用远程 GPU OCR 接口，返回归一化后的识别结果 list [{"text", "rect"}]
+
+    请求: POST REMOTE_OCR_URL, {"uuid": str, "img": img_url}
+    响应: {"uuid": str, "result": list[{"text", "rect": ...}]}
     """
-    # 确保截图目录存在
+    import uuid as _uuid
+    try:
+        import requests
+    except ImportError:
+        print("  ❌ requests 未安装，无法调用远程 OCR: pip install requests")
+        return []
+
+    if not img_url:
+        return []
+
+    payload = {"uuid": _uuid.uuid4().hex[:16], "img": img_url}
+    try:
+        resp = requests.post(REMOTE_OCR_URL, json=payload,
+                             headers={"Content-Type": "application/json"},
+                             timeout=timeout)
+        if resp.status_code != 200:
+            print("  ⚠️ 远程 OCR 状态码 {}: {}".format(resp.status_code, resp.text[:200]))
+            return []
+
+        data = resp.json()
+        result = data.get("result")
+        if not isinstance(result, list):
+            return []
+
+        # 归一化 rect 格式为 (left, top, right, bottom)
+        norm = []
+        for item in result:
+            if not isinstance(item, dict):
+                continue
+            text = item.get("text") or item.get("txt") or ""
+            text = str(text).strip()
+            rect_raw = item.get("rect") or item.get("box") or item.get("bbox")
+            rect = _normalize_rect(rect_raw)
+            norm.append({"text": text, "rect": rect})
+        return norm
+
+    except Exception as e:
+        print("  ⚠️ 远程 OCR 调用异常: {}".format(e))
+        return []
+
+
+def _normalize_rect(rect_raw) -> tuple:
+    """归一化远程 OCR 返回的 rect 为 (left, top, right, bottom)"""
+    if not rect_raw:
+        return ()
+    try:
+        # dict 形式
+        if isinstance(rect_raw, dict):
+            if all(k in rect_raw for k in ("left", "top", "right", "bottom")):
+                return (rect_raw["left"], rect_raw["top"],
+                        rect_raw["right"], rect_raw["bottom"])
+            return ()
+        # 四点多边形 [[x,y]*4]
+        if isinstance(rect_raw, (list, tuple)) and len(rect_raw) >= 4 and isinstance(rect_raw[0], (list, tuple)):
+            xs = [p[0] for p in rect_raw if isinstance(p, (list, tuple)) and len(p) >= 2]
+            ys = [p[1] for p in rect_raw if isinstance(p, (list, tuple)) and len(p) >= 2]
+            if xs and ys:
+                return (min(xs), min(ys), max(xs), max(ys))
+            return ()
+        # 四元组：远程 OCR 与本地 RapidOCR 同源，统一返回 (x, y, w, h)
+        if isinstance(rect_raw, (list, tuple)) and len(rect_raw) == 4:
+            a, b, c, d = rect_raw
+            return (a, b, a + c, b + d)
+    except Exception:
+        pass
+    return ()
+
+
+def _ocr_scan(target_texts=None) -> list:
+    """截图 + 远程 OCR 识别，返回匹配结果列表
+
+    流程：截图到 SCREENSHOT_DIR → 转 HTTP URL → POST 远程 OCR → 匹配目标文本
+    截图必须保存到 SCREENSHOT_DIR，因为文件服务器只服务该目录下的文件。
+
+    Args:
+        target_texts: 要匹配的文本列表，为 None 时返回全部识别结果
+
+    Returns:
+        匹配的 OCR 结果列表 [{"text": str, "rect": (l,t,r,b)}]
+    """
+    # 截图保存到 SCREENSHOT_DIR（文件服务器只映射该目录）
     os.makedirs(SCREENSHOT_DIR, exist_ok=True)
-    print("📁 截图保存目录: {}".format(SCREENSHOT_DIR))
+    screenshot_path = os.path.join(SCREENSHOT_DIR, "ocr_{}.png".format(int(time.time() * 1000)))
 
-    round_num = 66  # 对局数，从 1 开始
+    success = _take_screenshot(screenshot_path)
+    if not success:
+        success = _take_screenshot_via_driver(screenshot_path)
+    if not success:
+        print("  ⚠️ OCR 截图失败")
+        return []
+
+    # 转为 HTTP URL
+    img_url = _local_path_to_url(screenshot_path)
+
+    # 调远程 OCR
+    all_results = _call_remote_ocr(img_url) if img_url else []
+    # 清理临时截图
+    try:
+        os.remove(screenshot_path)
+    except Exception:
+        pass
+
+    if not all_results:
+        return []
+
+    # 匹配目标文本
+    if target_texts is None:
+        return all_results
+
+    matched = []
+    for item in all_results:
+        item_text = item.get("text", "")
+        for target in target_texts:
+            if target in item_text:
+                matched.append(item)
+                break
+    return matched
 
 
-    while True:
-        print()
-        print("=" * 60)
-        print("🎮 对局 {} 开始 — 截图采集（每 {} 秒一次，持续 {} 秒）".format(
-            round_num, SHOT_INTERVAL, ROUND_DURATION))
-        print("=" * 60)
+def _ocr_find_and_click(text: str, ocr_results: list = None, click_offset_y: int = -20) -> bool:
+    """远程 OCR 查找文本并点击，返回是否成功
 
-        shot_num = 1  # 两分钟内的第几次截图，从 1 开始
-        start_()
+    可传入已有的 OCR 结果列表避免重复截图+请求；
+    若不传则单独截图+OCR。
+    """
+    if ocr_results is None:
+        ocr_results = _ocr_scan([text])
+    else:
+        # 从已有结果中过滤匹配项
+        ocr_results = [item for item in ocr_results if text in item.get("text", "")]
+    if not ocr_results:
+        return False
+    target = ocr_results[0]
+    rect = target.get("rect")
+    if not rect or not isinstance(rect, (tuple, list)) or len(rect) < 4:
+        print("  ⚠️ OCR 结果 rect 格式异常: {}".format(target))
+        return False
+    x = (int(rect[0]) + int(rect[2])) // 2
+    y = (int(rect[1]) + int(rect[3])) // 2 + click_offset_y
+    click((x, y))
+    print("  👆 点击 '{}' 中心点 at ({}, {})".format(text, x, y))
+    return True
 
 
-        start_time = time.time()
-        round_end_time = start_time + ROUND_DURATION
+def _screenshot_thread(round_num: int, stop_event: threading.Event):
+    """截图线程：每 SHOT_INTERVAL 秒截图一次，直到收到 stop_event 通知
 
-        # 首次截图（立即执行）
+    Args:
+        round_num: 当前对局轮次
+        stop_event: 主线程发送的结束通知
+    """
+    shot_num = 1
+    while not stop_event.is_set():
         filename = "{}_{}_{}.jpg".format(IMAGE_PREFIX, round_num, shot_num)
         save_path = os.path.join(SCREENSHOT_DIR, filename)
-        print("  📸 [{:>3}s] 截图 #{} → {}".format(0, shot_num, filename))
+        print("  📸 截图 #{} → {}".format(shot_num, filename))
         success = _take_screenshot(save_path)
         if not success:
             print("  ⚠️  尝试备用截图方式...")
@@ -242,51 +400,110 @@ def run_screenshot_loop():
             print("  ❌ 截图保存失败，跳过此帧")
 
         shot_num += 1
+        # 等待 SHOT_INTERVAL 秒，但随时可被 stop_event 唤醒
+        stop_event.wait(timeout=SHOT_INTERVAL)
 
-        # 循环截图直到两分钟结束
-        while time.time() < round_end_time:
-            # 计算下一次截图的时间点
-            next_shot_time = start_time + (shot_num - 1) * SHOT_INTERVAL
-            now = time.time()
+    print("  🛑 截图线程收到结束通知，本轮共截图 {} 张".format(shot_num - 1))
 
-            if next_shot_time > round_end_time:
-                # 超出两分钟范围，不再截图
-                break
 
-            if now < next_shot_time:
-                # 还没到下次截图时间，等待
-                wait_time = next_shot_time - now
-                time.sleep(wait_time)
+def run_screenshot_loop():
+    """
+    主循环：
+      1. 开启截图线程（每3秒截图一次）
+      2. 主进程循环检测：
+         - 检测到"提示"或"出牌" → 点击"提示" → 点击"出牌"
+         - 检测到"继续游戏" → 通知截图线程结束 → 点击"继续游戏" → 开始下一轮
+      3. round_num 到 105 时进程退出
+    """
+    os.makedirs(SCREENSHOT_DIR, exist_ok=True)
+    print("📁 截图保存目录: {}".format(SCREENSHOT_DIR))
 
-            elapsed = int(time.time() - start_time)
-            filename = "{}_{}_{}.jpg".format(IMAGE_PREFIX, round_num, shot_num)
-            save_path = os.path.join(SCREENSHOT_DIR, filename)
-            print("  📸 [{:>3}s] 截图 #{} → {}".format(elapsed, shot_num, filename))
-            success = _take_screenshot(save_path)
-            if not success:
-                print("  ⚠️  尝试备用截图方式...")
-                success = _take_screenshot_via_driver(save_path)
-            if success:
-                print("  ✅ 截图已保存")
-            else:
-                print("  ❌ 截图保存失败，跳过此帧")
+    MAX_ROUNDS = 305
+    round_num = 202
 
-            shot_num += 1
-
-        total_shots = shot_num - 1
+    while round_num <= MAX_ROUNDS:
         print()
         print("=" * 60)
-        print("🎮 对局 {} 结束 — 共截图 {} 张".format(round_num, total_shots))
+        print("🎮 对局 {}/{} 开始".format(round_num, MAX_ROUNDS))
         print("=" * 60)
 
-        # 等待用户输入继续下一轮
+        # 点击"快速开始"或"准备"进入对局
+        start_()
+
+        # 启动截图线程
+        stop_event = threading.Event()
+        t_screenshot = threading.Thread(
+            target=_screenshot_thread,
+            args=(round_num, stop_event),
+            name="screenshot-round-{}".format(round_num),
+            daemon=True,
+        )
+        t_screenshot.start()
+
+        # 主进程：循环检测出牌/继续游戏
+        round_over = False
+        while not round_over:
+            try:
+                # 一次 OCR 扫描同时检测所有目标文本（仅判断存在性）
+                all_ocr = _ocr_scan(["继续游戏", "不出", "提示", "出牌", "要不起", "不加倍"])
+
+                # 检测"继续游戏" — 本轮结束
+                has_continue = any("继续游戏" in item.get("text", "") for item in all_ocr)
+                if has_continue:
+                    print("  🏁 检测到 '继续游戏'，本轮结束")
+                    # 通知截图线程结束
+                    stop_event.set()
+                    t_screenshot.join(timeout=10)
+                    # 点击"继续游戏"（用 OCR 坐标，因为位置不固定）
+                    _ocr_find_and_click("继续游戏", ocr_results=all_ocr)
+                    time.sleep(1)
+                    round_over = True
+                    continue
+
+                # 检测"要不起" — 叫牌阶段点不起
+                if _ocr_find_and_click("要不起", ocr_results=all_ocr):
+                    time.sleep(1)
+                    continue
+
+                # 检测"不加倍" — 加倍阶段点不加倍
+                if _ocr_find_and_click("不加倍", ocr_results=all_ocr):
+                    time.sleep(1)
+                    continue
+
+                # 检测"提示"或"出牌" — 轮到我出牌
+                has_hint = any("提示" in item.get("text", "") for item in all_ocr)
+                has_play = any("出牌" in item.get("text", "") for item in all_ocr)
+                if has_hint or has_play:
+                    # 区分两种形态：有"不出" → 提示在右；无"不出" → 提示在左
+                    has_pass = any("不出" in item.get("text", "") for item in all_ocr)
+                    hint_x = BTN_HINT_X_WITH_PASS if has_pass else BTN_HINT_X_NO_PASS
+                    print("  🎯 检测到 '提示'/'出牌'，轮到我出牌 (形态{})".format(
+                        "1:有不出" if has_pass else "2:无不出"))
+                    # 点击"提示"（固定坐标，按形态选择）
+                    click((hint_x, BTN_HINT_Y))
+                    print("  👆 点击 '提示' at ({}, {})".format(hint_x, BTN_HINT_Y))
+                    time.sleep(0.5)
+                    # 点击"出牌"（固定坐标）
+                    click((BTN_PLAY_X, BTN_PLAY_Y))
+                    print("  👆 点击 '出牌' at ({}, {})".format(BTN_PLAY_X, BTN_PLAY_Y))
+                    time.sleep(1)
+
+            except Exception as e:
+                print("  ❌ 检测异常: {}".format(e))
+                time.sleep(1)
+
+            # 短暂间隔避免 CPU 空转
+            time.sleep(0.5)
+
         print()
-        user_input = input("按 Enter 继续下一轮截图，输入 q 退出: ").strip().lower()
-        if user_input == "q" or user_input == "quit" or user_input == "exit":
-            print("👋 用户选择退出")
-            break
+        print("=" * 60)
+        print("🎮 对局 {}/{} 结束".format(round_num, MAX_ROUNDS))
+        print("=" * 60)
 
         round_num += 1
+
+    print()
+    print("🏁 已完成 {} 轮对局，进程退出".format(MAX_ROUNDS))
 
 
 def main():

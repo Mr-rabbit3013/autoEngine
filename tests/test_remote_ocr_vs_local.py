@@ -229,15 +229,9 @@ def _parse_rect(rect):
                 return (min(xs), min(ys), max(xs), max(ys))
             return None
 
-        # 四元组
+        # 四元组：本地/远程 RapidOCR 同源，统一返回 (x, y, w, h) → 转 (l,t,r,b)
         if isinstance(rect, (list, tuple)) and len(rect) == 4:
             a, b, c, d = rect
-            # 启发式判断: 若第3、4个值明显大于前两个且像宽高（w,h 通常较小），
-            # 则视为 (x,y,w,h)；否则视为 (l,t,r,b)。
-            # 简单规则: 若 c<a 或 d<b 不可能为宽高，判定为 (l,t,r,b)
-            if c < a or d < b:
-                return (a, b, c, d)
-            # 默认本地格式 (x,y,w,h) → 转 (l,t,r,b)
             return (a, b, a + c, b + d)
     except Exception:
         return None
