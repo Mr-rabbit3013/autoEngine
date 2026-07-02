@@ -23,6 +23,8 @@
 *.bmp
 *.whl
 *.egg-info/
+*.tar.gz
+*.tar
 
 # Claude Code 本地配置/计划文件
 /.claude/
