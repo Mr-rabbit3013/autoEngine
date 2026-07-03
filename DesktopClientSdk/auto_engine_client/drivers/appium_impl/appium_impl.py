@@ -371,6 +371,52 @@ class EngineAppiumClient(object):
     def touch_location(self, x: int, y: int, times: int) -> bool:
         return self.click_location(x, y, times, click_event=None)
 
+    def tap_locations_batch(self, coords, pause_ms: int = 0) -> bool:
+        """W3C Actions 批量点击多个坐标（一次 HTTP 提交 N 次点击）
+
+        用于出牌等多点点击场景：把 N 次 driver.tap 合并成 1 次 HTTP 请求，
+        避免 N×HTTP round-trip 的线性耗时（20 张牌约 3.8s → 1s 量级）。
+
+        实现要点：
+          - duration=0 压掉 move_to_location 默认 250ms，否则 N 张牌 N×250ms
+          - 每次 pointer_up 后必须 pause>0：Appium UiAutomator2 server 校验
+            "两个 pointerDown 之间不能 0ms 间隔"，pause_ms=0 时强制用 1ms 兜底
+          - pause_ms 控制 down/up 后停留，给牌面"弹起选中"动画时间；
+            实测若漏选，从 0 逐步调大（10ms 起）找最小可用值
+
+        Args:
+            coords: 坐标列表 [(x, y), ...]
+            pause_ms: 每次 down/up 后停留毫秒，0=最小兜底间隔(1ms)
+
+        Returns:
+            True 成功，False 失败
+        """
+        with self._lock:
+            if not self.driver:
+                raise RuntimeError("Appium driver 尚未初始化")
+            if not coords:
+                return False
+            try:
+                touch_input = PointerInput(interaction.POINTER_TOUCH, "touch")
+                actions = ActionChains(self.driver)
+                # duration=0：selenium 4.36 的 move_to_location 高层 API 不接受 duration，
+                # 底层 PointerInput.create_pointer_move 默认 250ms，必须经 ActionBuilder 置 0
+                actions.w3c_actions = ActionBuilder(self.driver, mouse=touch_input, duration=0)
+                pa = actions.w3c_actions.pointer_action
+                # pause_ms<=0 时用 1ms 兜底，满足 server "两次 pointerDown 间隔>0" 校验
+                pause_s = (pause_ms / 1000.0) if (pause_ms and pause_ms > 0) else 0.001
+                for x, y in coords:
+                    pa.move_to_location(int(x), int(y))
+                    pa.pointer_down()
+                    pa.pause(pause_s)
+                    pa.pointer_up()
+                    pa.pause(pause_s)
+                actions.perform()
+                return True
+            except Exception as e:
+                logger.error("[Appium] 批量点击失败: %s", e)
+                return False
+
     # ---------- 文本输入 ----------
     def text(self, selector, text: str, timeout: float) -> bool:
         with self._lock:
@@ -1136,18 +1182,36 @@ class EngineAppiumClient(object):
 
     # ---------- 屏幕信息 ----------
     def get_display_width(self) -> int:
+        """获取屏幕宽度，遇到会话失效/Instrumentation 崩溃时自动重连重试。"""
         with self._lock:
             if not self.driver:
                 raise RuntimeError("Appium driver 尚未初始化")
-            size = self.driver.get_window_size()
-            return int(size.get("width", 0))
+            for attempt in range(2):
+                try:
+                    size = self.driver.get_window_size()
+                    return int(size.get("width", 0))
+                except Exception as e:
+                    if attempt == 0 and self._is_session_dead_error(e):
+                        logger.warning("[Appium] get_display_width 检测到会话失效/Instrumentation 崩溃，尝试重连后重试: %s", e)
+                        if self._reconnect():
+                            continue
+                    raise
 
     def get_display_height(self) -> int:
+        """获取屏幕高度，遇到会话失效/Instrumentation 崩溃时自动重连重试。"""
         with self._lock:
             if not self.driver:
                 raise RuntimeError("Appium driver 尚未初始化")
-            size = self.driver.get_window_size()
-            return int(size.get("height", 0))
+            for attempt in range(2):
+                try:
+                    size = self.driver.get_window_size()
+                    return int(size.get("height", 0))
+                except Exception as e:
+                    if attempt == 0 and self._is_session_dead_error(e):
+                        logger.warning("[Appium] get_display_height 检测到会话失效/Instrumentation 崩溃，尝试重连后重试: %s", e)
+                        if self._reconnect():
+                            continue
+                    raise
 
     def find_selector_by_ocr(self, text, use_adb: bool = True, screenshot_path: str = ""):
         """

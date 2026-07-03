@@ -18,5 +18,61 @@
   "mock_enter_test_match": false,
   "mock_enter_url": "http://192.168.58.84:8000/api/v1/robot-sessions/mock/enter-test-match",
   "dismiss_popups_enabled": false,
-  "heartbeat_interval_sec": 3
+  "heartbeat_interval_sec": 3,
+  "enter_game_coords": {
+    "RFCX60B0LBN": {
+      "我的游戏": {
+        "x": 540,
+        "y": 2228
+      },
+      "开始玩": {
+        "x": 886,
+        "y": 1397
+      },
+      "经典场": {
+        "x": 1323,
+        "y": 583
+      },
+      "rpa测试": {
+        "x": 222,
+        "y": 934
+      }
+    },
+    "10AD952G9H000G2": {
+      "我的游戏": {
+        "x": 540,
+        "y": 2320
+      },
+      "开始玩": {
+        "x": 885,
+        "y": 1397
+      },
+      "经典场": {
+        "x": 1372,
+        "y": 583
+      },
+      "rpa测试": {
+        "x": 220,
+        "y": 934
+      }
+    },
+    "QOIJNZSCEAUC75Z5": {
+      "我的游戏": {
+        "x": 540,
+        "y": 2371
+      },
+      "开始玩": {
+        "x": 901,
+        "y": 1318
+      },
+      "经典场": {
+        "x": 1418,
+        "y": 583
+      },
+      "rpa测试": {
+        "x": 246,
+        "y": 935
+      }
+    }
+  }
 }

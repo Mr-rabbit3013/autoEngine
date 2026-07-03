@@ -1092,7 +1092,7 @@ def enter_game_hall(data: str) -> str:
             return _error_response(1001, "启动应用 %s 失败" % package_name, {"step": "start_app", "error_screenshot": _screenshot_url})
 
         # 等待应用加载
-        time.sleep(30)
+        time.sleep(33)
 
         # 读取该设备的按钮坐标记忆；记忆完整则优先用坐标点击，否则走 OCR
         memos = _load_enter_game_coords(device_id)
@@ -2637,6 +2637,28 @@ def _pass_turn(device_id: str = "", match_id: str = "") -> str:
 # ============================================================
 # 核心业务函数: 出牌
 # ============================================================
+# 方案P3：批量点击配置（从 rpa_service_config.json 读取，便于实测调整）
+#   play_cards_batch_threshold: 牌数超过该值走 W3C Actions 批量点击，<=该值走串行 click
+#   play_cards_batch_pause_ms:  批量点击每次 down/up 后停留毫秒（给牌面选中动画）
+#                               0=不停留；漏选时逐步调大（10ms 起）找最小可用值
+_PLAY_CARDS_BATCH_THRESHOLD_DEFAULT = 2
+_PLAY_CARDS_BATCH_PAUSE_MS_DEFAULT = 0
+
+
+def _load_play_cards_batch_config() -> tuple:
+    """读取出牌批量点击配置，返回 (threshold, pause_ms)"""
+    if not os.path.isfile(_RPA_SERVICE_CONFIG_PATH):
+        return _PLAY_CARDS_BATCH_THRESHOLD_DEFAULT, _PLAY_CARDS_BATCH_PAUSE_MS_DEFAULT
+    try:
+        with open(_RPA_SERVICE_CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        threshold = int(data.get("play_cards_batch_threshold", _PLAY_CARDS_BATCH_THRESHOLD_DEFAULT))
+        pause_ms = int(data.get("play_cards_batch_pause_ms", _PLAY_CARDS_BATCH_PAUSE_MS_DEFAULT))
+        return threshold, pause_ms
+    except Exception:
+        return _PLAY_CARDS_BATCH_THRESHOLD_DEFAULT, _PLAY_CARDS_BATCH_PAUSE_MS_DEFAULT
+
+
 def _play_cards(cards_str: str, device_id: str = "", match_id: str = "") -> str:
     """出牌 — 点击牌面 → 点击出牌按钮 → 验证出牌结果
 
@@ -2722,23 +2744,39 @@ def _play_cards(cards_str: str, device_id: str = "", match_id: str = "") -> str:
                 return _error_response(8202, "手牌坐标为空，请先设置手牌或定位器参数")
             logger.info("[出牌] 使用定位器推算坐标，共 %d 张", len(card_coords))
 
-        # ---- Step 2: 逐张点击要出的牌 ----
-        logger.info("[出牌] Step 2: 逐张点击牌面（共 %d 张）", len(card_coords))
+        # ---- Step 2: 点击要出的牌（多张走批量，少量走串行）----
+        logger.info("[出牌] Step 2: 点击牌面（共 %d 张）", len(card_coords))
         try:
-            from auto_engine_client.api.appium.automator import click
+            from auto_engine_client.api.appium.automator import click, click_batch
         except ImportError:
             logger.error("[出牌] auto_engine_client.api.appium.automator 未安装")
             return _error_response(8203, "Appium driver 未安装，无法执行坐标点击")
 
         clicked_count = 0
-        for card_info in card_coords:
-            cx = card_info.get("x", 0)
-            cy = card_info.get("y", 0)
-            card_name = card_info.get("card", "")
-            logger.info("[出牌] 点击牌 '%s' at (%s, %s)", card_name, cx, cy)
-            if click(int(cx), int(cy)):
-                clicked_count += 1
-            # time.sleep(0.05)  # 牌面选中动画间隔
+        batch_threshold, batch_pause_ms = _load_play_cards_batch_config()
+        coords_list = [(int(c.get("x", 0)), int(c.get("y", 0))) for c in card_coords]
+
+        # 方案P3：超过阈值的牌走 W3C Actions 批量点击（一次 HTTP），失败回退逐张
+        if len(coords_list) > batch_threshold:
+            logger.info("[出牌] 批量点击 %d 张 (threshold=%d, pause=%dms)",
+                        len(coords_list), batch_threshold, batch_pause_ms)
+            try:
+                if click_batch(coords_list, pause_ms=batch_pause_ms):
+                    clicked_count = len(coords_list)
+                else:
+                    logger.warning("[出牌] 批量点击返回失败，回退逐张点击")
+            except Exception as e:
+                logger.warning("[出牌] 批量点击异常: %s，回退逐张点击", e)
+
+        # 串行点击兜底：少量牌（<=阈值）或批量点击失败
+        if clicked_count == 0:
+            for card_info in card_coords:
+                cx = card_info.get("x", 0)
+                cy = card_info.get("y", 0)
+                card_name = card_info.get("card", "")
+                logger.info("[出牌] 点击牌 '%s' at (%s, %s)", card_name, cx, cy)
+                if click(int(cx), int(cy)):
+                    clicked_count += 1
 
         logger.info("[出牌] 点击完成，成功 %d 张", clicked_count)
 

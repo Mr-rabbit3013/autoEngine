@@ -106,6 +106,22 @@ def click(x, y, times: int = 1, click_event: (ClickEvent, str) = ClickEvent.CLIC
     return engine_appium.click_location(x=x, y=y, times=times, click_event=click_type)
 
 
+def click_batch(coords, pause_ms: int = 0) -> bool:
+    """批量点击多个坐标（W3C Actions 一次 HTTP 提交 N 次点击）
+
+    用于多点点击场景（如出牌），避免 N 次 HTTP round-trip。
+    牌数较少（<=2）时建议用 click 串行，批量有固定开销。
+
+    Args:
+        coords: 坐标列表 [(x, y), ...]
+        pause_ms: 每次 down/up 后停留毫秒（给选中动画时间），0=不停留
+
+    Returns:
+        True 成功，False 失败
+    """
+    return engine_appium.tap_locations_batch(coords, pause_ms=pause_ms)
+
+
 def click_by_selector(
     selector: BySelector,
     times: int = 1,
