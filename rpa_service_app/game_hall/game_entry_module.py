@@ -20,10 +20,42 @@
 import json
 import os
 import time
+import logging
+import contextvars
 from typing import Any, Dict, List, Optional
 
 # 使用统一日志模块
 from rpa_service_app.logger import logger
+
+
+# ============================================================
+# 设备 ID 日志注入（contextvars + Filter）
+# 在带 device_id 的方法入口调用 _set_device_id(device_id)，
+# 该次调用（含子调用）的所有日志自动带 [device=xxx] 前缀。
+# ============================================================
+_device_id_var = contextvars.ContextVar("game_entry_device_id", default="")
+
+
+class _DeviceIdLogFilter(logging.Filter):
+    """把当前 contextvar 中的 device_id 以 [device=xxx] 前缀注入每条日志消息"""
+
+    def filter(self, record):
+        did = _device_id_var.get("")
+        if did and not getattr(record, "_device_pfx_done", False):
+            record.msg = "[device=%s] %s" % (did, record.msg)
+            record._device_pfx_done = True
+        return True
+
+
+# 模块级只挂一次 filter
+if not any(isinstance(f, _DeviceIdLogFilter) for f in logger.filters):
+    logger.addFilter(_DeviceIdLogFilter())
+
+
+def _set_device_id(device_id: str) -> None:
+    """设置当前上下文的 device_id（供日志注入）"""
+    _device_id_var.set(str(device_id or ""))
+
 
 from rpa_service_app.game_hall.screenshot_helper import (
     take_before_screenshot,
@@ -222,6 +254,7 @@ def _load_enter_game_coords(device_id: str) -> dict:
     Returns:
         {button_text: {"x": int, "y": int}}，无记录返回空 dict
     """
+    _set_device_id(device_id)
     if not device_id or not os.path.isfile(_RPA_SERVICE_CONFIG_PATH):
         return {}
     try:
@@ -244,6 +277,7 @@ def _save_enter_game_coords(device_id: str, coords: dict) -> None:
         device_id: 设备 ID
         coords: {button_text: {"x": int, "y": int}}
     """
+    _set_device_id(device_id)
     if not device_id or not coords:
         return
     try:
@@ -378,6 +412,7 @@ def _dismiss_popups(device_id: str = "", match_id: str = "") -> None:
         device_id: 设备 ID
         match_id: 对局 ID（可选）
     """
+    _set_device_id(device_id)
     popup_templates = [
         (os.path.join(os.path.dirname(os.path.abspath(__file__)), "close_btn_1.png"), "弹窗1"),
         (os.path.join(os.path.dirname(os.path.abspath(__file__)), "close_btn_2.png"), "弹窗2"),
@@ -637,6 +672,7 @@ def _local_path_to_url_with_fallback(local_path: str, device_id: str = "") -> Op
 
     复用 _local_path_to_url 的文件服务器映射；失败时回退 WS 上传或本地路径。
     """
+    _set_device_id(device_id)
     if not local_path or not os.path.isfile(local_path):
         return None
 
@@ -1057,6 +1093,7 @@ def enter_game_hall(data: str) -> str:
     """
     data = json.loads(data)
     device_id = data.get("device_id", "")  # 设备ID
+    _set_device_id(device_id)
     match_id = data.get("match_id", "")  # 对局ID（可选）
     session_id = data.get("session_id", "")  # 会话ID（可选）
     game_id = data.get("game_id", "")  # 游戏ID（可选）
@@ -1227,6 +1264,7 @@ def close_game_app(device_id: str = "", match_id: str = "") -> str:
           params=['device_001', 'match_a3f9b21c']
       )
     """
+    _set_device_id(device_id)
     try:
         package_name = _load_package_name()
         logger.info("[关闭游戏] 开始执行 device_id=%s match_id=%s", device_id, match_id)
@@ -1269,6 +1307,7 @@ def enable_hosting(device_id: str = "", match_id: str = "") -> str:
         JSON 字符串: {"code": 0, "message": "ok", "data": {}}
                     或 {"code": 非0, "message": "错误说明", "data": {"step": "失败步骤"}}
     """
+    _set_device_id(device_id)
     try:
         logger.info("[开启托管] 开始执行 device_id=%s match_id=%s", device_id, match_id)
 
@@ -1304,6 +1343,7 @@ def _wait_for_matching_done(device_id: str = "", match_id: str = "") -> None:
 
     检测到"正在速配玩伴"时等待 12 秒后重新检测，直到消失为止。
     """
+    _set_device_id(device_id)
     while True:
         matching = _ocr_find_only("正在速配玩伴", device_id=device_id, match_id=match_id)
         if not matching:
@@ -1337,6 +1377,7 @@ def bid_landlord(action: str = "call", device_id: str = "", match_id: str = "") 
         JSON 字符串: {"code": 0, "message": "ok", "data": {"action": "call"/"pass"}}
                     或 {"code": 非0, "message": "错误说明", "data": null}
     """
+    _set_device_id(device_id)
     action = action.strip().lower()
     action_name = "叫地主" if action == "call" else "不叫地主"
 
@@ -1468,6 +1509,7 @@ def start_next_round(device_id: str = "", match_id: str = "", room_id: str = "")
         JSON 字符串: {"code": 0, "message": "ok", "data": {"action": "点击的文本"}}
                     或 {"code": 非0, "message": "错误说明", "data": {"step": "失败步骤"}}
     """
+    _set_device_id(device_id)
     try:
         logger.info("[开始下一局] 开始执行 device_id=%s match_id=%s room_id=%s", device_id, match_id, room_id)
         # time.sleep(1)
@@ -1600,6 +1642,7 @@ def into_room(data: str) -> str:
     """
     data = json.loads(data)
     device_id = data.get("device_id", "")
+    _set_device_id(device_id)
     match_id = data.get("match_id", "")
     room_id = data.get("RoomID", "")  # 房间 ID（可选），体现在截图文件名中
     room_id = str(room_id) if room_id else ""
@@ -1673,6 +1716,7 @@ def ready_game(data: str) -> str:
     """
     data = json.loads(data)
     device_id = data.get("device_id", "")
+    _set_device_id(device_id)
     match_id = data.get("match_id", "")
     room_id = data.get("RoomID", "")  # 房间 ID（可选），体现在截图文件名中
     room_id = str(room_id) if room_id else ""
@@ -1769,6 +1813,59 @@ def _sort_doudizhu_cards(cards: list) -> list:
     return sorted(cards, key=lambda c: _DOUDIZHU_CARD_ORDER.get(c, 99))
 
 
+# 识别接口重试配置
+RECOGNITION_MAX_ATTEMPTS = 3        # 识别接口最多尝试次数（含首次）
+RECOGNITION_RETRY_INTERVAL = 0.3    # 识别重试间隔秒
+
+
+def _fetch_recognition_with_retry(recog_future, screenshot_url: str, device_id: str = "") -> dict:
+    """获取牌面识别结果，失败/超时时重试，最多 RECOGNITION_MAX_ATTEMPTS 次
+
+    首次优先取并发 future 结果（如有，3s 超时）；后续重试走串行 call_card_recognition_api。
+    用于 detect_game_perception 出牌分支，应对识别接口偶发超时/网络抖动。
+
+    Args:
+        recog_future: 并发提交的识别 future（可为 None）
+        screenshot_url: 截图 URL，串行重试时用
+        device_id: 设备 ID
+
+    Returns:
+        识别结果 dict，成功 {"ok": True, ...}，失败 {"ok": False, "error": ...}
+    """
+    _set_device_id(device_id)
+    result = {"ok": False, "error": "no attempt made"}
+    for attempt in range(1, RECOGNITION_MAX_ATTEMPTS + 1):
+        # 第 1 次且有并发 future：优先取 future 结果
+        if attempt == 1 and recog_future is not None:
+            try:
+                result = recog_future.result(timeout=3.0)
+                logger.debug("[感知检测] 取得并发识别结果 (第%d次)", attempt)
+            except Exception as e:
+                logger.warning("[感知检测] 并发识别结果获取异常/超时 (%d/%d): %s",
+                               attempt, RECOGNITION_MAX_ATTEMPTS, e)
+                result = {"ok": False, "error": "recognition timeout: %s" % e}
+        else:
+            # 重试：串行调用识别接口
+            if not screenshot_url:
+                logger.warning("[感知检测] 识别重试跳过：screenshot_url 为空 (%d/%d)",
+                               attempt, RECOGNITION_MAX_ATTEMPTS)
+                break
+            logger.info("[感知检测] 识别接口第 %d/%d 次尝试", attempt, RECOGNITION_MAX_ATTEMPTS)
+            result = call_card_recognition_api(screenshot_url, device_id=device_id)
+
+        if result and result.get("ok"):
+            return result
+
+        # 未成功，间隔后继续
+        if attempt < RECOGNITION_MAX_ATTEMPTS:
+            time.sleep(RECOGNITION_RETRY_INTERVAL)
+
+    logger.warning("[感知检测] 识别接口已尝试 %d 次仍失败: %s",
+                   RECOGNITION_MAX_ATTEMPTS, (result or {}).get("error"))
+    return result or {"ok": False,
+                      "error": "recognition failed after %d attempts" % RECOGNITION_MAX_ATTEMPTS}
+
+
 def call_card_recognition_api(screenshot_url: str, device_id: str = "", raw_response: bool = False) -> dict:
     """调用牌面识别接口，识别截图中的扑克牌
 
@@ -1800,6 +1897,7 @@ def call_card_recognition_api(screenshot_url: str, device_id: str = "", raw_resp
           params=['ws://192.168.58.27:8765/files/xxx.png', 'device_001']
       )
     """
+    _set_device_id(device_id)
     import uuid as uuid_module
 
     api_url = _load_card_recognition_api_url()
@@ -1877,6 +1975,7 @@ def _take_and_upload_perception_screenshot(device_id: str = "", match_id: str = 
     Returns:
         HTTP 网络图片地址，失败返回 None
     """
+    _set_device_id(device_id)
     # 方案1：用 screenshot_helper 截图 → HTTP 文件服务器 URL（识别接口兼容）
     local_path = take_screenshot("perception", "detect", device_id=device_id, match_id=match_id)
     if local_path:
@@ -1961,6 +2060,7 @@ def _handle_hosted_cancel(device_id: str = "", match_id: str = "") -> Optional[D
     Returns:
         感知事件字典 {"resId": "EVENT_GAME_HOSTED", "text": "..."}
     """
+    _set_device_id(device_id)
     try:
         # ---- Step 1: 截图（托管状态证据） ----
         screenshot = _take_and_upload_perception_screenshot(device_id=device_id, match_id=match_id)
@@ -2107,6 +2207,7 @@ def detect_hosted_perception(device_id: str = "", match_id: str = "") -> Optiona
           params=['device_001', 'match_a3f9b21c']
       )
     """
+    _set_device_id(device_id)
     try:
         logger.debug("[托管感知] 开始检测 device_id=%s match_id=%s", device_id, match_id)
 
@@ -2229,6 +2330,7 @@ def detect_game_perception(device_id: str = "", match_id: str = "") -> Optional[
           params=['device_001', 'match_a3f9b21c']
       )
     """
+    _set_device_id(device_id)
     try:
         logger.info("[感知检测] 开始 device_id=%s match_id=%s", device_id, match_id)
 
@@ -2314,24 +2416,18 @@ def detect_game_perception(device_id: str = "", match_id: str = "") -> Optional[
         if turn_found:
             logger.info("[感知检测] 检测到 '出牌'/'提示'，轮到我出牌")
 
-            # 取识别接口结果：方案P下识别接口已与OCR并发提交，此处直接取future结果
-            # 此时OCR已完成，识别接口通常也已就绪（识别1.0s ≈ OCR远程1.0s）
+            # 取识别接口结果：方案P下识别接口已与OCR并发提交
+            # 失败/超时重试最多 RECOGNITION_MAX_ATTEMPTS 次（首次取 future，后续串行重试）
             if recog_future is not None:
-                try:
-                    recognition_result = recog_future.result(timeout=3.0)
-                    logger.debug("[感知检测] 取得并发识别结果")
-                except Exception as e:
-                    logger.warning("[感知检测] 并发识别结果获取异常/超时: %s", e)
-                    recognition_result = {"ok": False, "error": "recognition timeout: %s" % e}
-            elif screenshot_url:
-                # 串行回退路径：识别接口未并发提交，这里补调
-                recognition_result = call_card_recognition_api(screenshot_url, device_id=device_id)
+                recognition_result = _fetch_recognition_with_retry(
+                    recog_future, screenshot_url, device_id=device_id)
             else:
-                # 无URL：重新截图上传后调识别接口
-                screenshot_url = _take_and_upload_perception_screenshot(device_id=device_id, match_id=match_id)
-                recognition_result = {"ok": False, "error": "no screenshot url"}
-                if screenshot_url:
-                    recognition_result = call_card_recognition_api(screenshot_url, device_id=device_id)
+                # 串行回退路径：识别接口未并发提交，补调（含重试）
+                if not screenshot_url:
+                    screenshot_url = _take_and_upload_perception_screenshot(
+                        device_id=device_id, match_id=match_id)
+                recognition_result = _fetch_recognition_with_retry(
+                    None, screenshot_url, device_id=device_id)
 
             if recognition_result.get("ok"):
                 # 识别成功 → EVENT_GAME_TURN_START
@@ -2510,6 +2606,7 @@ def execute_scene_action(action_payload_json: str) -> str:
     action = payload.get("action", "").strip().lower()
     cards_str = payload.get("cards", "")
     device_id = payload.get("device_id", "")
+    _set_device_id(device_id)
     match_id = payload.get("match_id", "")
 
     logger.info("[场景动作] 开始执行 action=%s cards=%s device_id=%s match_id=%s",
@@ -2548,6 +2645,7 @@ def _pass_turn(device_id: str = "", match_id: str = "") -> str:
           - button_text: 实际点击的按钮文本
           - coords: 点击坐标 {"x": int, "y": int}
     """
+    _set_device_id(device_id)
     try:
         logger.info("[不出] 开始执行 device_id=%s match_id=%s", device_id, match_id)
 
@@ -2684,6 +2782,7 @@ def _play_cards(cards_str: str, device_id: str = "", match_id: str = "") -> str:
     Returns:
         JSON 字符串
     """
+    _set_device_id(device_id)
     try:
         logger.info("[出牌] 开始执行 cards=%s device_id=%s match_id=%s",
                     cards_str, device_id, match_id)
@@ -3029,6 +3128,7 @@ def register_device(data: str = "") -> str:
         else:
             device_id = data_stripped
 
+    _set_device_id(device_id)
     try:
         import requests
     except ImportError:
@@ -3196,6 +3296,7 @@ def unregister_device(data: str = "") -> str:
     if not device_id:
         return _error_response(7101, "device_id 为空，无法注销")
 
+    _set_device_id(device_id)
     try:
         import requests
     except ImportError:

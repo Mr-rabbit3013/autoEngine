@@ -712,6 +712,9 @@ class EngineAppiumClient(object):
             # UiAutomator2 instrumentation 进程崩溃
             "instrumentation process is not running",
             "cannot be proxied to uiautomator2 server",
+            # Appium server 到设备端 socket 断开（设备端 server 崩溃/adb 中断/无响应）
+            "socket hang up",
+            "could not proxy command to the remote server",
         )
         return any(m in msg for m in markers)
 
