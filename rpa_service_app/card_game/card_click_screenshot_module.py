@@ -18,6 +18,7 @@
 """
 import json
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -49,7 +50,8 @@ def _build_screenshot_path(action_name: str, device_id: str = "", match_id: str 
     else:
         filename = "{}_{}.png".format(time_prefix, action_name)
 
-    device_dir = device_id if device_id else "unknown"
+    # 按设备 ID 分目录；sanitize 冒号等 Windows 非法字符（mumu 设备 127.0.0.1:16384 会中招）
+    device_dir = re.sub(r'[<>:"/\\|?*]', "_", device_id) if device_id else "unknown"
     dir_path = os.path.join(_SCREENSHOT_BASE_DIR, device_dir, date_dir)
     _ensure_dir(dir_path)
     return os.path.join(dir_path, filename)

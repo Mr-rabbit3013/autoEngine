@@ -24,6 +24,7 @@ import os
 import sys, json
 import time
 import random
+import subprocess
 import threading
 
 from engine_api.remote.remote_controller import invoke_native_method, called_remote_function
@@ -74,13 +75,28 @@ SHOT_INTERVAL = 3  # 每三秒截一次
 # 图片前缀
 IMAGE_PREFIX = "doudizhu"
 
-# ── 固定点击坐标（按钮中心点） ──────────────────────────────────
-# 形态1（有"不出"）：提示 (1184,559,1334,621) → 中心 (1259,590)
-# 形态2（无"不出"）：提示 (794,559,944,622)  → 中心 (869,590)
-BTN_HINT_X_WITH_PASS, BTN_HINT_Y = 1259, 590    # 形态1: 有"不出"时提示坐标
-BTN_HINT_X_NO_PASS, _ = 869, 590                 # 形态2: 无"不出"时提示坐标
-# "出牌"按钮中心（两种形态不变）: rect (1547,564,1693,629) → 中心 (1620,596)
-BTN_PLAY_X, BTN_PLAY_Y = 1620, 596
+# ── "提示"/"出牌" 按钮坐标记忆（首次 OCR 识别后缓存，后续直接复用）──
+# "提示"按钮位置随形态变化（有"不出"在右、无"不出"在左），故分两个槽位记忆
+# "出牌"按钮两种形态位置不变，单槽位记忆
+_button_coords_memorized = {
+    "hint_with_pass": None,   # 形态1: 有"不出"时的"提示"中心点 (x, y)
+    "hint_no_pass": None,     # 形态2: 无"不出"时的"提示"中心点 (x, y)
+    "play": None,             # "出牌"中心点 (x, y)
+}
+
+
+def _rect_center(rect):
+    """OCR rect (left, top, right, bottom) → 中心点 (x, y)"""
+    return ((int(rect[0]) + int(rect[2])) // 2, (int(rect[1]) + int(rect[3])) // 2)
+
+
+def _find_text_item(ocr_results, text):
+    """从 OCR 结果列表中找第一个包含 text 的项"""
+    for it in ocr_results:
+        if text in it.get("text", ""):
+            return it
+    return None
+
 
 # ── 远程 OCR 配置 ──────────────────────────────────────────────
 # 远程 GPU OCR 接口（POST，请求 {"uuid": str, "img": "<图片URL>"}）
@@ -132,14 +148,78 @@ def _cleanup_appium_driver():
         print("⚠️  释放 Appium driver 时出错: {}".format(e))
 
 
-def _take_screenshot(save_path: str) -> bool:
+def _adb_tap(x, y):
+    """本地 adb shell input tap，注入触摸事件到 Android input 系统。
+
+    mumu 上 appium tap（UiAutomator2）可能注入到错误层导致点击无效；
+    adb input tap 与 adb screencap 同源（Android 屏幕坐标），OCR 识别坐标直接可用。
     """
-    使用引擎 Appium API 截图并保存到指定路径。
+    try:
+        from engine_core import cloud_rpa_context
+        udid = cloud_rpa_context.current_devices_id
+        if not udid:
+            print("  ❌ adb点击: current_devices_id 为空")
+            return
+        subprocess.run(
+            ["adb", "-s", udid, "shell", "input", "tap", str(int(x)), str(int(y))],
+            timeout=10, check=True,
+        )
+    except Exception as e:
+        print("  ❌ adb点击失败: {}".format(e))
+
+
+def click(*args):
+    """覆盖 engine_api 的 click，改用本地 adb input tap（mumu 上 appium tap 无效）。
+
+    支持两种调用形式：click((x, y)) 或 click(x, y)
+    """
+    if len(args) == 1:
+        x, y = args[0]
+    else:
+        x, y = args[0], args[1]
+    _adb_tap(x, y)
+
+
+def _take_screenshot_via_adb(save_path: str) -> bool:
+    """本地 adb exec-out screencap 直连截图，不经引擎/appium。
+
+    mumu 等场景下 appium getScreenshotAs 会截到桌面，而 adb screencap 能截到 app 实际画面。
+    udid 取 cloud_rpa_context.current_devices_id（即连引擎时的 TARGET_ID，如 127.0.0.1:16384）。
 
     返回：截图是否成功
     """
     try:
-        snapshot(save_path)  # 保存屏幕截图到指定文件
+        from engine_core import cloud_rpa_context
+        udid = cloud_rpa_context.current_devices_id
+        if not udid:
+            print("  ❌ adb截图: current_devices_id 为空")
+            return False
+        with open(save_path, "wb") as f:
+            subprocess.run(
+                ["adb", "-s", udid, "exec-out", "screencap", "-p"],
+                stdout=f, timeout=15, check=True,
+            )
+        if os.path.isfile(save_path) and os.path.getsize(save_path) > 0:
+            return True
+        print("  ❌ adb截图: 文件为空或不存在 udid=%s" % udid)
+        return False
+    except Exception as e:
+        print("  ❌ adb截图失败: {}".format(e))
+        return False
+
+
+def _take_screenshot(save_path: str) -> bool:
+    """
+    截图保存到指定路径。优先 adb 直连（截 app 实际画面），失败回退引擎 snapshot。
+
+    返回：截图是否成功
+    """
+    # 优先 adb 直连截图（mumu 上能截到 app，appium getScreenshotAs 只能截桌面）
+    if _take_screenshot_via_adb(save_path):
+        return True
+    # 回退：引擎 WS snapshot（mumu 上可能截到桌面，仅作兜底）
+    try:
+        snapshot(save_path)
         if os.path.isfile(save_path):
             return True
         print("  ❌ snapshot 返回但文件不存在")
@@ -150,16 +230,15 @@ def _take_screenshot(save_path: str) -> bool:
 
 
 def _take_screenshot_via_driver(save_path: str) -> bool:
-    """
-    备用截图方式：通过 engine_appium 单例直接调用 snapshot 保存到指定文件。
-    当主截图方式失败时使用。
-    """
-    from auto_engine_client.api.appium.automator import engine_appium
-    if engine_appium.driver is None:
-        print("  ❌ driver 为空，无法截图")
-        return False
+    """备用截图方式：优先 adb 直连，失败回退 engine_appium 单例。"""
+    if _take_screenshot_via_adb(save_path):
+        return True
     try:
-        engine_appium.snapshot(save_path)  # 保存屏幕截图到指定文件
+        from auto_engine_client.api.appium.automator import engine_appium
+        if engine_appium.driver is None:
+            print("  ❌ driver 为空，无法截图")
+            return False
+        engine_appium.snapshot(save_path)
         if os.path.isfile(save_path):
             return True
         print("  ❌ snapshot 返回但文件不存在")
@@ -419,7 +498,7 @@ def run_screenshot_loop():
     print("📁 截图保存目录: {}".format(SCREENSHOT_DIR))
 
     MAX_ROUNDS = 305
-    round_num = 202
+    round_num = 269
 
     while round_num <= MAX_ROUNDS:
         print()
@@ -440,7 +519,7 @@ def run_screenshot_loop():
         )
         t_screenshot.start()
 
-        # 主进程：循环检测出牌/继续游戏
+        # 主进程：循环检测出牌/继续游戏  zhang3013yc
         round_over = False
         while not round_over:
             try:
@@ -465,28 +544,51 @@ def run_screenshot_loop():
                     time.sleep(1)
                     continue
 
-                # 检测"不加倍" — 加倍阶段点不加倍
-                if _ocr_find_and_click("不加倍", ocr_results=all_ocr):
-                    time.sleep(1)
-                    continue
-
                 # 检测"提示"或"出牌" — 轮到我出牌
                 has_hint = any("提示" in item.get("text", "") for item in all_ocr)
                 has_play = any("出牌" in item.get("text", "") for item in all_ocr)
                 if has_hint or has_play:
                     # 区分两种形态：有"不出" → 提示在右；无"不出" → 提示在左
                     has_pass = any("不出" in item.get("text", "") for item in all_ocr)
-                    hint_x = BTN_HINT_X_WITH_PASS if has_pass else BTN_HINT_X_NO_PASS
+                    hint_key = "hint_with_pass" if has_pass else "hint_no_pass"
                     print("  🎯 检测到 '提示'/'出牌'，轮到我出牌 (形态{})".format(
                         "1:有不出" if has_pass else "2:无不出"))
-                    # 点击"提示"（固定坐标，按形态选择）
-                    click((hint_x, BTN_HINT_Y))
-                    print("  👆 点击 '提示' at ({}, {})".format(hint_x, BTN_HINT_Y))
+
+                    # 点击"提示"：优先用记忆坐标，无则本次 OCR 识别并记忆
+                    hint_coord = _button_coords_memorized[hint_key]
+                    if not hint_coord:
+                        hint_item = _find_text_item(all_ocr, "提示")
+                        if hint_item and hint_item.get("rect"):
+                            hint_coord = _rect_center(hint_item["rect"])
+                            _button_coords_memorized[hint_key] = hint_coord
+                            print("  📝 记忆 '提示' 坐标(形态{}) at {}".format(
+                                "1:有不出" if has_pass else "2:无不出", hint_coord))
+                    if hint_coord:
+                        click(hint_coord)
+                        print("  👆 点击 '提示' at {}".format(hint_coord))
+                    else:
+                        print("  ⚠️ 无 '提示' 坐标（OCR 未识别且无记忆），跳过")
                     time.sleep(0.5)
-                    # 点击"出牌"（固定坐标）
-                    click((BTN_PLAY_X, BTN_PLAY_Y))
-                    print("  👆 点击 '出牌' at ({}, {})".format(BTN_PLAY_X, BTN_PLAY_Y))
+
+                    # 点击"出牌"：优先用记忆坐标，无则本次 OCR 识别并记忆
+                    play_coord = _button_coords_memorized["play"]
+                    if not play_coord:
+                        play_item = _find_text_item(all_ocr, "出牌")
+                        if play_item and play_item.get("rect"):
+                            play_coord = _rect_center(play_item["rect"])
+                            _button_coords_memorized["play"] = play_coord
+                            print("  📝 记忆 '出牌' 坐标 at {}".format(play_coord))
+                    if play_coord:
+                        click(play_coord)
+                        print("  👆 点击 '出牌' at {}".format(play_coord))
+                    else:
+                        print("  ⚠️ 无 '出牌' 坐标（OCR 未识别且无记忆），跳过")
                     time.sleep(1)
+
+                # 检测"不加倍" — 加倍阶段点不加倍（放在出牌之后）
+                if _ocr_find_and_click("不加倍", ocr_results=all_ocr):
+                    time.sleep(1)
+                    continue
 
             except Exception as e:
                 print("  ❌ 检测异常: {}".format(e))
@@ -552,7 +654,8 @@ def switch_automator_robot():
 if __name__ == "__main__":
     # WS_URL = "ws://127.0.0.1:8766"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
     WS_URL = "ws://192.168.58.27:8765"  # 客户端连接地址（服务端在 0.0.0.0:8765 监听）
-    TARGET_ID = "10AD952G9H000G2"  # 机器人目标 ID
+    # TARGET_ID = "10AD952G9H000G2"  # 机器人目标 ID
+    TARGET_ID = "127.0.0.1:16384"  # 机器人目标 ID
     try:
         async_main_with_websocket(targetId=TARGET_ID, ws_url=WS_URL, logger_switch=True, role='robot')
         switch_automator_robot()

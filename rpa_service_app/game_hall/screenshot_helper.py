@@ -27,11 +27,25 @@
 一目了然：看文件名就知道什么设备、什么对局、什么时间、在什么操作前后。
 """
 import os
+import re
 import time
 from typing import Optional
 
 # 使用统一日志模块
 from rpa_service_app.logger import logger
+
+# Windows 文件/目录名非法字符（含冒号，mumu 设备 127.0.0.1:16384 会中招）
+_INVALID_PATH_CHARS = re.compile(r'[<>:"/\\|?*]')
+
+
+def _sanitize_device_id_for_path(device_id: str) -> str:
+    """把 device_id 转为合法的目录名（替换 Windows 非法字符为下划线）
+
+    mumu 模拟器 device_id 形如 '127.0.0.1:16384'，含冒号会被 Windows 拒绝（WinError 267）。
+    """
+    if not device_id:
+        return "unknown"
+    return _INVALID_PATH_CHARS.sub("_", device_id)
 
 # 截图根目录：本目录(game_hall)下的 screenshots/
 _SCREENSHOT_BASE_DIR = os.path.join(
@@ -78,7 +92,7 @@ def _build_screenshot_path(
         filename = "{}_{}_{}.png".format(time_prefix, phase, action_name)
 
     # 按设备 ID 分目录，没有 device_id 时用 "unknown"
-    device_dir = device_id if device_id else "unknown"
+    device_dir = _sanitize_device_id_for_path(device_id)
     dir_path = os.path.join(_SCREENSHOT_BASE_DIR, device_dir, date_dir)
     _ensure_dir(dir_path)
     return os.path.join(dir_path, filename)
